@@ -1,0 +1,196 @@
+export type CharacterId =
+  | 'emir'
+  | 'aras'
+  | 'lloyd'
+  | 'kai'
+  | 'nya'
+  | 'zane'
+  | 'cole'
+  | 'jay'
+  | 'wu'
+  | 'sora'
+  | 'arin'
+  | 'wyldfyre';
+
+export type LloydFormId = 'normal' | 'golden' | 'oni' | 'golden_oni';
+
+export type WeaponType =
+  | 'dual_cyber_katanas'
+  | 'elemental_spear'
+  | 'dao_sword'
+  | 'fire_katana'
+  | 'water_trident'
+  | 'ice_shurikens'
+  | 'earth_scythe'
+  | 'lightning_nunchucks'
+  | 'bo_staff'
+  | 'tech_blade'
+  | 'hook_katana'
+  | 'flame_gauntlets';
+
+export type HeadgearType =
+  | 'ninja_hood'
+  | 'bamboo_hat'
+  | 'tech_visor'
+  | 'arin_hood'
+  | 'wild_hair'
+  | 'oni_mask'
+  | 'golden_hood';
+
+export interface CharacterConfig {
+  id: CharacterId;
+  name: string;
+  title: string;
+  elementName: string;
+  badgeText: string;
+  description: string;
+  weaponName: string;
+  weaponType: WeaponType;
+  elementBallName: string;
+  spinjitzuName: string;
+  dragonName: string;
+  headgear: HeadgearType;
+  colors: {
+    primary: string;      // Main gi / armor
+    secondary: string;    // Accent sash / trims
+    skin: string;         // Minifigure head/hands skin tone
+    eyes: string;         // Glowing eye color
+    aura: string;         // Elemental aura & Spinjitzu main
+    auraSecondary: string;// Secondary energy tint
+    weapon: string;       // Weapon blade/head glow
+    dragonPrimary: string;
+    dragonSecondary: string;
+  };
+  stats: {
+    hp: number;       // Base HP
+    attack: number;   // Base melee attack
+    element: number;  // Base elemental power
+    speed: number;    // Movement speed
+  };
+  isLloyd?: boolean;
+}
+
+export interface LloydFormConfig {
+  id: LloydFormId;
+  name: string;
+  shortName: string;
+  description: string;
+  attackMultiplier: number;
+  elementMultiplier: number;
+  speedMultiplier: number;
+  drainPerSecond: number;
+  colors: {
+    primary: string;
+    secondary: string;
+    skin: string;
+    eyes: string;
+    aura: string;
+    auraSecondary: string;
+    weapon: string;
+    dragonPrimary: string;
+    dragonSecondary: string;
+  };
+  hasOniHorns: boolean;
+  isGoldenOni: boolean;
+}
+
+export type BossId =
+  | 'normal_oni'
+  | 'beatrix'
+  | 'forbidden_five'
+  | 'lord_ras'
+  | 'lord_garmadon'
+  | 'zilver';
+
+export interface BossConfig {
+  id: BossId;
+  stageNumber: number;
+  name: string;
+  subtitle: string;
+  introQuote: string;
+  defeatQuote: string;
+  maxHp: number;
+  damage: number;
+  speed: number;
+  scale: number;
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  skyTop: string;
+  skyBottom: string;
+  fogColor: string;
+  ambientColor: string;
+  isTrio?: boolean;
+  isFinalBoss?: boolean;
+}
+
+export type GameMode =
+  | 'lobby'
+  | 'dojo'
+  | 'boss_intro'
+  | 'boss'
+  | 'boss_victory'
+  | 'defeat'
+  | 'ending';
+
+export interface TrainingUpgrades {
+  hpLevel: number;
+  weaponLevel: number;
+  elementLevel: number;
+  chiPoints: number;
+  totalTrainingHits: number;
+}
+
+export interface FloatingCallout {
+  id: number;
+  text: string;
+  color: string;
+  isBig?: boolean;
+}
+
+export interface BossUnitHud {
+  name: string;
+  hp: number;
+  maxHp: number;
+}
+
+export interface HudState {
+  mode: GameMode;
+  selectedCharacterId: CharacterId;
+  lloydForm: LloydFormId;
+  lloydTransformEnergy: number; // 0..100
+  playerHp: number;
+  playerMaxHp: number;
+  elementalEnergy: number;      // 0..100 (for Elemental Ball & Spinjitzu)
+  dragonCharge: number;         // 0..100 (for Rising Dragon)
+  comboCount: number;
+  spinjitzuActive: boolean;
+  dragonActive: boolean;
+  cooldowns: {
+    melee: number;
+    ball: number;
+    spinjitzu: number;
+    dragon: number;
+    dash: number;
+  };
+  upgrades: TrainingUpgrades;
+  currentBossIndex: number; // 0..5
+  bossName: string;
+  bossSubtitle: string;
+  bossQuote: string;
+  bossHp: number;
+  bossMaxHp: number;
+  bossPhase: number;
+  bossSubUnits: BossUnitHud[];
+  bossTelegraphWarning: string | null;
+  endingStep: 'shower' | 'wu_approach' | 'wu_dialogue' | 'summary';
+  stats: {
+    elapsedSeconds: number;
+    bossesDefeated: number;
+    maxCombo: number;
+    projectilesDeflected: number;
+    dragonsSummoned: number;
+  };
+  muted: boolean;
+  callouts: FloatingCallout[];
+}

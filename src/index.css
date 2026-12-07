@@ -1,0 +1,85 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: 'Outfit', system-ui, -apple-system, sans-serif;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+}
+
+.font-epic {
+  font-family: 'Cinzel', Georgia, serif;
+}
+
+@keyframes floatSlow {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-6px); }
+}
+
+@keyframes pulseGlow {
+  0%, 100% { filter: drop-shadow(0 0 12px rgba(250, 204, 21, 0.55)); }
+  50% { filter: drop-shadow(0 0 26px rgba(249, 115, 22, 0.9)); }
+}
+
+@keyframes shimmerSweep {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+@keyframes slideUpFade {
+  0% { opacity: 0; transform: translateY(18px) scale(0.96); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes bossBannerIn {
+  0% { opacity: 0; transform: scale(1.15); letter-spacing: 0.35em; }
+  20% { opacity: 1; transform: scale(1); letter-spacing: 0.14em; }
+  85% { opacity: 1; transform: scale(1); letter-spacing: 0.14em; }
+  100% { opacity: 0; transform: scale(0.96); letter-spacing: 0.2em; }
+}
+
+.animate-float-slow {
+  animation: floatSlow 3.5s ease-in-out infinite;
+}
+
+.animate-pulse-glow {
+  animation: pulseGlow 2.6s ease-in-out infinite;
+}
+
+.animate-slide-up {
+  animation: slideUpFade 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-boss-banner {
+  animation: bossBannerIn 3.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.ninjago-panel {
+  background: linear-gradient(155deg, rgba(15, 23, 42, 0.84) 0%, rgba(10, 14, 28, 0.92) 100%);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  box-shadow: 0 10px 35px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Custom sleek thin scrollbar */
+.custom-scroll::-webkit-scrollbar {
+  height: 6px;
+  width: 6px;
+}
+.custom-scroll::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.4);
+  border-radius: 9999px;
+}
+.custom-scroll::-webkit-scrollbar-thumb {
+  background: rgba(251, 191, 36, 0.45);
+  border-radius: 9999px;
+}
