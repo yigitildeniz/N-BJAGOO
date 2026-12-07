@@ -3,6 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Flame,
+  Ghost,
   Shield,
   Sparkles,
   Swords,
@@ -18,6 +19,7 @@ interface LobbyUIProps {
   hud: HudState;
   onSelectCharacter: (id: CharacterId) => void;
   onSelectLloydForm: (form: LloydFormId) => void;
+  onToggleSpecialForm: () => void;
   onStartDojo: () => void;
   onStartBossRush: () => void;
   onToggleMute: () => void;
@@ -27,6 +29,7 @@ export const LobbyUI: React.FC<LobbyUIProps> = ({
   hud,
   onSelectCharacter,
   onSelectLloydForm,
+  onToggleSpecialForm,
   onStartDojo,
   onStartBossRush,
   onToggleMute,
@@ -124,6 +127,27 @@ export const LobbyUI: React.FC<LobbyUIProps> = ({
           </div>
 
           <p className="text-xs text-slate-300 leading-relaxed">{activeChar.description}</p>
+
+          {/* SPECIAL DRAGON FORM (8 Ninjas) / SPIRIT FORM (Usta Wu) LOBBY PREVIEW */}
+          {(activeChar.hasDragonForm || activeChar.hasSpiritForm) && (
+            <button
+              onClick={onToggleSpecialForm}
+              className={`w-full rounded-xl py-2 px-3 text-xs font-black transition cursor-pointer flex items-center justify-center gap-2 border ${
+                hud.dragonFormActive || hud.spiritFormActive
+                  ? 'bg-gradient-to-r from-amber-300 to-yellow-400 text-slate-950 border-white shadow-lg'
+                  : 'bg-slate-900/80 text-amber-300 border-amber-400/40 hover:bg-slate-800'
+              }`}
+            >
+              {activeChar.hasSpiritForm ? <Ghost className="w-4 h-4" /> : <Flame className="w-4 h-4" />}
+              {activeChar.hasSpiritForm
+                ? hud.spiritFormActive
+                  ? 'Ruh Formu Önizlemesi Aktif (Dokunulmaz)'
+                  : 'Usta Wu: Ruh Formu Önizle (F)'
+                : hud.dragonFormActive
+                ? 'Ejderha Formu Önizlemesi Aktif (Kanat & Uçuş)'
+                : 'Ejderha Formu Önizle (F)'}
+            </button>
+          )}
 
           {/* SPECIAL LLOYD 4-FORM PREVIEW SELECTOR */}
           {activeChar.isLloyd && (

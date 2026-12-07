@@ -10,6 +10,9 @@ const INITIAL_HUD: HudState = {
   selectedCharacterId: 'emir',
   lloydForm: 'normal',
   lloydTransformEnergy: 100,
+  dragonFormActive: false,
+  spiritFormActive: false,
+  specialFormEnergy: 100,
   playerHp: 230,
   playerMaxHp: 230,
   elementalEnergy: 100,
@@ -17,6 +20,7 @@ const INITIAL_HUD: HudState = {
   comboCount: 0,
   spinjitzuActive: false,
   dragonActive: false,
+  dragonTimeLeft: 0,
   cooldowns: { melee: 0, ball: 0, spinjitzu: 0, dragon: 0, dash: 0 },
   upgrades: { hpLevel: 1, weaponLevel: 1, elementLevel: 1, chiPoints: 0, totalTrainingHits: 0 },
   currentBossIndex: 0,
@@ -29,12 +33,23 @@ const INITIAL_HUD: HudState = {
   bossSubUnits: [],
   bossTelegraphWarning: null,
   endingStep: 'shower',
+  cityMission: {
+    index: 0,
+    total: 4,
+    title: 'Oni Sokak Baskını',
+    objective: 'Neon Meydanı’ndaki 4 Oni Sokak Akıncısını durdur!',
+    progress: 0,
+    target: 4,
+    completedAll: false,
+  },
+  cityEndingStep: 'approaching',
   stats: {
     elapsedSeconds: 0,
     bossesDefeated: 0,
     maxCombo: 0,
     projectilesDeflected: 0,
     dragonsSummoned: 0,
+    cityMissionsCompleted: 0,
   },
   muted: false,
   callouts: [],
@@ -73,6 +88,7 @@ export const App: React.FC = () => {
           hud={hud}
           onSelectCharacter={(id) => engineRef.current?.selectCharacter(id)}
           onSelectLloydForm={(form) => engineRef.current?.setLloydForm(form)}
+          onToggleSpecialForm={() => engineRef.current?.toggleSpecialForm()}
           onStartDojo={() => engineRef.current?.startDojoTraining()}
           onStartBossRush={() => engineRef.current?.startBossRush(0)}
           onToggleMute={() => engineRef.current?.toggleMute()}
@@ -83,7 +99,8 @@ export const App: React.FC = () => {
         hud.mode === 'boss_intro' ||
         hud.mode === 'boss' ||
         hud.mode === 'boss_victory' ||
-        hud.mode === 'defeat') && (
+        hud.mode === 'defeat' ||
+        hud.mode === 'city') && (
         <GameHUD
           hud={hud}
           showTouchControls={showTouchControls}
@@ -97,6 +114,8 @@ export const App: React.FC = () => {
           onUpgradeStat={(stat) => engineRef.current?.upgradeStat(stat)}
           getUpgradeCost={(stat) => engineRef.current?.getUpgradeCost(stat) ?? 30}
           onSelectLloydForm={(form) => engineRef.current?.setLloydForm(form)}
+          onToggleSpecialForm={() => engineRef.current?.toggleSpecialForm()}
+          onSwitchCityCharacter={(id) => engineRef.current?.selectCharacter(id)}
           onJoystick={(x, y) => engineRef.current?.setJoystick(x, y)}
           onMelee={() => engineRef.current?.triggerMelee()}
           onElementBall={() => engineRef.current?.triggerElementBall()}
@@ -106,9 +125,10 @@ export const App: React.FC = () => {
         />
       )}
 
-      {hud.mode === 'ending' && (
+      {(hud.mode === 'ending' || hud.mode === 'city_ending') && (
         <EndingCutsceneUI
           hud={hud}
+          onEnterCity={() => engineRef.current?.enterNinjagoCity()}
           onShowSummary={() => engineRef.current?.advanceEndingToSummary()}
           onPlayAgain={() => engineRef.current?.restartFullGame()}
         />

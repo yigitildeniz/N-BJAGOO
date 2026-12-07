@@ -1,24 +1,28 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   ArrowRight,
+  Building2,
   Dumbbell,
   Flame,
   Gamepad2,
+  Ghost,
   Heart,
   Home,
+  MapPin,
   RotateCcw,
   Shield,
   Skull,
   Sparkles,
   Swords,
+  Users,
   Volume2,
   VolumeX,
   Wind,
   Zap,
 } from 'lucide-react';
-import { CHARACTER_MAP, LLOYD_FORM_ORDER, LLOYD_FORMS } from '../data/characters';
+import { CHARACTER_MAP, CHARACTERS, LLOYD_FORM_ORDER, LLOYD_FORMS } from '../data/characters';
 import { BOSSES } from '../data/bosses';
-import { HudState, LloydFormId } from '../types/game';
+import { CharacterId, HudState, LloydFormId } from '../types/game';
 import { MobileControls } from './MobileControls';
 
 interface GameHUDProps {
@@ -34,6 +38,8 @@ interface GameHUDProps {
   onUpgradeStat: (stat: 'hp' | 'weapon' | 'element') => void;
   getUpgradeCost: (stat: 'hp' | 'weapon' | 'element') => number;
   onSelectLloydForm: (form: LloydFormId) => void;
+  onToggleSpecialForm: () => void;
+  onSwitchCityCharacter: (id: CharacterId) => void;
   onJoystick: (x: number, y: number) => void;
   onMelee: () => void;
   onElementBall: () => void;
@@ -55,6 +61,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onUpgradeStat,
   getUpgradeCost,
   onSelectLloydForm,
+  onToggleSpecialForm,
+  onSwitchCityCharacter,
   onJoystick,
   onMelee,
   onElementBall,
@@ -62,9 +70,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onRisingDragon,
   onJump,
 }) => {
+  const [cityRosterOpen, setCityRosterOpen] = useState(false);
+
   const activeChar = CHARACTER_MAP[hud.selectedCharacterId];
   const activeLloyd = activeChar.isLloyd ? LLOYD_FORMS[hud.lloydForm] : null;
   const accent = activeLloyd ? activeLloyd.colors.aura : activeChar.colors.aura;
+  const hasSpecialForm = Boolean(activeChar.hasDragonForm || activeChar.hasSpiritForm);
 
   const hpPct = Math.max(0, Math.min(100, (hud.playerHp / Math.max(1, hud.playerMaxHp)) * 100));
   const energyPct = Math.max(0, Math.min(100, hud.elementalEnergy));
@@ -88,7 +99,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <Flame className="w-4 h-4 text-slate-950" />
               </div>
               <div className="min-w-0">
-                <div className="font-extrabold text-sm text-white truncate flex items-center gap-1.5">
+                <div className="font-extrabold text-sm text-white truncate flex items-center gap-1.5 flex-wrap">
                   {activeChar.name}
                   {activeLloyd && (
                     <span
@@ -98,15 +109,29 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       {activeLloyd.shortName}
                     </span>
                   )}
+                  {hud.dragonFormActive && (
+                    <span className="text-[9px] px-1.5 py-0.5 rounded font-black bg-amber-400 text-slate-950">
+                      EJDERHA F.
+                    </span>
+                  )}
+                  {hud.spiritFormActive && (
+                    <span className="text-[9px] px-1.5 py-0.5 rounded font-black bg-yellow-200 text-slate-950 animate-pulse">
+                      DOKUNULMAZ
+                    </span>
+                  )}
                 </div>
                 <div className="text-[10px] text-amber-300/90 font-semibold">
-                  {hud.mode === 'dojo' ? 'Dojo Eğitimi' : `Boss Savaşı ${hud.currentBossIndex + 1}/6`}
+                  {hud.mode === 'dojo'
+                    ? 'Dojo Eğitimi'
+                    : hud.mode === 'city'
+                    ? 'Ninjago Şehri — 2. Perde'
+                    : `Boss Savaşı ${hud.currentBossIndex + 1}/6`}
                 </div>
               </div>
             </div>
             {hud.comboCount > 1 && (
-              <div className="px-2 py-0.5 rounded-lg bg-amber-400 text-slate-950 font-black text-xs animate-bounce">
-                {hud.comboCount}x KOMBO
+              <div className="px-2 py-0.5 rounded-lg bg-amber-400 text-slate-950 font-black text-xs animate-bounce shrink-0">
+                {hud.comboCount}x
               </div>
             )}
           </div>
@@ -118,12 +143,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <Heart className="w-3 h-3" /> Can
               </span>
               <span className="text-white">
-                {hud.playerHp} / {hud.playerMaxHp}
+                {hud.spiritFormActive ? '∞ DOKUNULMAZ' : `${hud.playerHp} / ${hud.playerMaxHp}`}
               </span>
             </div>
             <div className="h-2.5 bg-slate-800 rounded-full overflow-hidden border border-white/10">
               <div
-                className="h-full bg-gradient-to-r from-emerald-500 to-green-300 transition-all duration-150"
+                className={`h-full transition-all duration-150 ${
+                  hud.spiritFormActive
+                    ? 'bg-gradient-to-r from-yellow-200 via-white to-amber-300'
+                    : 'bg-gradient-to-r from-emerald-500 to-green-300'
+                }`}
                 style={{ width: `${hpPct}%` }}
               />
             </div>
@@ -151,24 +180,28 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <span className="text-amber-300 flex items-center gap-1">
                 <Sparkles className="w-3 h-3" /> Yükselen Ejderha
               </span>
-              <span className={dragonPct >= 100 ? 'text-yellow-300 font-black animate-pulse' : 'text-amber-200'}>
-                {dragonPct >= 100 ? 'HAZIR! (4)' : `%${Math.floor(dragonPct)}`}
+              <span className={dragonPct >= 100 || hud.dragonActive ? 'text-yellow-300 font-black animate-pulse' : 'text-amber-200'}>
+                {hud.dragonActive
+                  ? `EJDERHA! ${hud.dragonTimeLeft.toFixed(1)}sn`
+                  : dragonPct >= 100
+                  ? 'HAZIR! (4)'
+                  : `%${Math.floor(dragonPct)}`}
               </span>
             </div>
             <div className="h-2 bg-slate-800 rounded-full overflow-hidden">
               <div
                 className={`h-full transition-all duration-150 ${
-                  dragonPct >= 100
+                  dragonPct >= 100 || hud.dragonActive
                     ? 'bg-gradient-to-r from-yellow-300 via-amber-400 to-rose-500'
                     : 'bg-gradient-to-r from-amber-600 to-yellow-400'
                 }`}
-                style={{ width: `${dragonPct}%` }}
+                style={{ width: `${hud.dragonActive ? (hud.dragonTimeLeft / 4.6) * 100 : dragonPct}%` }}
               />
             </div>
           </div>
         </div>
 
-        {/* TOP-CENTER: DRAMATIC BOSS HEALTH BAR (Boss Mode) */}
+        {/* TOP-CENTER: DRAMATIC BOSS HEALTH BAR OR NINJAGO CITY BANNER */}
         {(hud.mode === 'boss' || hud.mode === 'boss_intro') && (
           <div className="flex-1 max-w-xl mx-auto hidden md:flex flex-col items-center gap-1.5">
             <div className="ninjago-panel rounded-2xl px-5 py-2.5 w-full border-rose-500/45">
@@ -198,11 +231,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 />
               </div>
 
-              {/* Yasaklı Beşli Trio Sub-Bars */}
+              {/* Trio / Summoned Minions Sub-Bars */}
               {hud.bossSubUnits.length > 0 && (
                 <div className="grid grid-cols-3 gap-2 mt-2">
-                  {hud.bossSubUnits.map((u) => (
-                    <div key={u.name} className="text-[10px]">
+                  {hud.bossSubUnits.map((u, idx) => (
+                    <div key={`${u.name}-${idx}`} className="text-[10px]">
                       <div className="flex justify-between text-slate-300 font-semibold truncate">
                         <span>{u.name}</span>
                         <span>{u.hp > 0 ? u.hp : 'Yenildi'}</span>
@@ -219,12 +252,25 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               )}
             </div>
 
-            {/* Live Telegraph Attack Warning */}
             {hud.bossTelegraphWarning && (
               <div className="px-4 py-1.5 rounded-full bg-rose-600/90 border border-amber-300 text-white font-extrabold text-xs tracking-wide shadow-lg animate-pulse">
                 ⚠ {hud.bossTelegraphWarning}
               </div>
             )}
+          </div>
+        )}
+
+        {hud.mode === 'city' && (
+          <div className="hidden md:flex flex-col items-center">
+            <div className="ninjago-panel rounded-2xl px-5 py-2 border-sky-400/50 flex items-center gap-2.5">
+              <Building2 className="w-5 h-5 text-sky-400" />
+              <div>
+                <div className="font-epic text-sm font-black text-sky-200 tracking-wider">NİNJAGO ŞEHRİ</div>
+                <div className="text-[10px] text-amber-300 font-bold">
+                  Görev {hud.cityMission.index + 1}/{hud.cityMission.total}: {hud.cityMission.title}
+                </div>
+              </div>
+            </div>
           </div>
         )}
 
@@ -235,6 +281,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <Sparkles className="w-3.5 h-3.5 text-yellow-400" />
               Chi: {hud.upgrades.chiPoints}
             </div>
+
+            {hud.mode === 'city' && (
+              <button
+                onClick={() => setCityRosterOpen((v) => !v)}
+                className="ninjago-panel rounded-xl px-3 py-2 text-xs font-extrabold text-sky-300 hover:bg-slate-800/90 border-sky-400/60 transition cursor-pointer flex items-center gap-1.5"
+              >
+                <Users className="w-4 h-4" />
+                <span>Ninja Değiştir (12)</span>
+              </button>
+            )}
 
             <button
               onClick={onToggleTouchControls}
@@ -293,9 +349,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {/* MIDDLE AREA: DOJO UPGRADE PANEL (Left) + FLOATING CALLOUTS (Center) + LLOYD TRANSFORM BAR (Right) */}
+      {/* MIDDLE AREA: DOJO/CITY MISSION PANEL (Left) + CALLOUTS (Center) + FORMS & CITY ROSTER (Right) */}
       <div className="flex-1 flex items-center justify-between gap-2 my-2 min-h-0">
-        {/* DOJO TRAINING UPGRADE PANEL */}
+        {/* LEFT PANEL: DOJO UPGRADES OR NINJAGO CITY MISSION TRACKER */}
         {hud.mode === 'dojo' ? (
           <div className="pointer-events-auto ninjago-panel rounded-2xl p-3 w-56 sm:w-64 space-y-2 self-start mt-1">
             <div className="flex items-center justify-between">
@@ -345,6 +401,40 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               Boss Savaşına Başla ({hud.currentBossIndex + 1}/6)
             </button>
           </div>
+        ) : hud.mode === 'city' ? (
+          <div className="pointer-events-auto ninjago-panel rounded-2xl p-3.5 w-60 sm:w-72 space-y-2.5 self-start mt-1 border-sky-400/50">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-black text-sky-300 uppercase tracking-wider flex items-center gap-1.5">
+                <MapPin className="w-4 h-4 text-amber-400" /> Şehir Görevi
+              </span>
+              <span className="text-[11px] font-black px-2 py-0.5 rounded-full bg-sky-500/25 text-sky-200">
+                {hud.cityMission.index + 1} / {hud.cityMission.total}
+              </span>
+            </div>
+            <div>
+              <div className="font-extrabold text-sm text-white">{hud.cityMission.title}</div>
+              <p className="text-[11px] text-slate-300 mt-0.5 leading-snug">{hud.cityMission.objective}</p>
+            </div>
+            <div>
+              <div className="flex justify-between text-[11px] font-bold mb-1">
+                <span className="text-amber-300">İlerleme</span>
+                <span className="text-white">
+                  {hud.cityMission.progress} / {hud.cityMission.target}
+                </span>
+              </div>
+              <div className="h-2.5 bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-300"
+                  style={{
+                    width: `${Math.min(100, (hud.cityMission.progress / Math.max(1, hud.cityMission.target)) * 100)}%`,
+                  }}
+                />
+              </div>
+            </div>
+            <div className="text-[10px] text-sky-200/80">
+              İpucu: Parlayan ışık sütunlarını takip et! Sağ üstten istediğin 12 ninjaya anında geçebilirsin.
+            </div>
+          </div>
         ) : (
           <div />
         )}
@@ -364,98 +454,175 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           ))}
         </div>
 
-        {/* LLOYD SPECIAL 4-FORM TRANSFORMATION PANEL */}
-        {activeChar.isLloyd && (hud.mode === 'dojo' || hud.mode === 'boss') ? (
-          <div className="pointer-events-auto ninjago-panel rounded-2xl p-2.5 sm:p-3 w-44 sm:w-52 space-y-2 self-start mt-1 border-amber-400/50">
-            <div className="flex items-center justify-between text-[11px] font-black text-amber-300">
-              <span>LLOYD DÖNÜŞÜM (Q)</span>
-              <span>%{Math.floor(hud.lloydTransformEnergy)}</span>
+        {/* RIGHT PANEL: SPECIAL FORMS (DRAGON FORM / SPIRIT FORM / LLOYD 4 FORMS) & CITY QUICK-SWITCH */}
+        <div className="pointer-events-auto flex flex-col items-end gap-2 self-start mt-1">
+          {/* City 12-Ninja Quick-Switch Drawer */}
+          {hud.mode === 'city' && cityRosterOpen && (
+            <div className="ninjago-panel rounded-2xl p-2.5 w-60 sm:w-68 border-sky-400/55 animate-slide-up">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[11px] font-black text-sky-300 uppercase">Hızlı Ninja Değiştir</span>
+                <button
+                  onClick={() => setCityRosterOpen(false)}
+                  className="text-[10px] text-slate-400 hover:text-white cursor-pointer font-bold"
+                >
+                  Kapat ✕
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {CHARACTERS.map((c) => {
+                  const sel = c.id === hud.selectedCharacterId;
+                  return (
+                    <button
+                      key={c.id}
+                      onClick={() => {
+                        onSwitchCityCharacter(c.id);
+                        setCityRosterOpen(false);
+                      }}
+                      className={`px-2 py-1.5 rounded-lg text-[10px] font-extrabold transition cursor-pointer border truncate ${
+                        sel
+                          ? 'text-slate-950 border-white shadow'
+                          : 'bg-slate-900/80 text-slate-200 border-white/10 hover:border-sky-400/60'
+                      }`}
+                      style={sel ? { backgroundColor: c.colors.aura } : undefined}
+                    >
+                      {c.name}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="h-2 bg-slate-800 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-emerald-400 via-amber-400 to-purple-500 transition-all"
-                style={{ width: `${hud.lloydTransformEnergy}%` }}
-              />
+          )}
+
+          {/* Dragon Form (8 Ninjas) / Spirit Form (Usta Wu) Panel */}
+          {hasSpecialForm && (hud.mode === 'dojo' || hud.mode === 'boss' || hud.mode === 'city') && (
+            <div className="ninjago-panel rounded-2xl p-2.5 w-48 sm:w-54 space-y-1.5 border-amber-400/55">
+              <div className="flex items-center justify-between text-[10px] font-black text-amber-300">
+                <span>{activeChar.hasSpiritForm ? 'RUH FORMU (F)' : 'EJDERHA FORMU (F)'}</span>
+                <span>%{Math.floor(hud.specialFormEnergy)}</span>
+              </div>
+              <div className="h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className={`h-full transition-all ${
+                    activeChar.hasSpiritForm
+                      ? 'bg-gradient-to-r from-white to-yellow-300'
+                      : 'bg-gradient-to-r from-amber-500 to-rose-400'
+                  }`}
+                  style={{ width: `${hud.specialFormEnergy}%` }}
+                />
+              </div>
+              <button
+                onClick={onToggleSpecialForm}
+                className={`w-full py-2 px-2.5 rounded-xl font-black text-xs transition cursor-pointer flex items-center justify-center gap-1.5 border ${
+                  hud.dragonFormActive || hud.spiritFormActive
+                    ? 'bg-gradient-to-r from-yellow-300 to-amber-400 text-slate-950 border-white shadow-lg'
+                    : 'bg-slate-900/85 text-amber-200 border-amber-400/45 hover:bg-slate-800'
+                }`}
+              >
+                {activeChar.hasSpiritForm ? <Ghost className="w-4 h-4" /> : <Flame className="w-4 h-4" />}
+                {activeChar.hasSpiritForm
+                  ? hud.spiritFormActive
+                    ? 'Ruh Formu Aktif (Dokunulmaz)'
+                    : 'Ruh Formuna Geç'
+                  : hud.dragonFormActive
+                  ? 'Ejderha Formu Aktif'
+                  : 'Ejderha Formuna Geç'}
+              </button>
             </div>
-            <div className="grid grid-cols-1 gap-1.5">
-              {LLOYD_FORM_ORDER.map((fId) => {
-                const f = LLOYD_FORMS[fId];
-                const isSelected = hud.lloydForm === fId;
-                return (
-                  <button
-                    key={fId}
-                    onClick={() => onSelectLloydForm(fId)}
-                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition text-left flex items-center justify-between cursor-pointer border ${
-                      isSelected
-                        ? 'text-slate-950 border-white shadow-md'
-                        : 'bg-slate-900/80 text-slate-200 border-white/10 hover:border-amber-400/50'
-                    }`}
-                    style={isSelected ? { backgroundColor: f.colors.aura } : undefined}
-                  >
-                    <span>{f.name}</span>
-                    <span className="text-[9px] opacity-85">
-                      {Math.round(f.attackMultiplier * 100)}%
-                    </span>
-                  </button>
-                );
-              })}
+          )}
+
+          {/* Lloyd Special 4-Form Panel */}
+          {activeChar.isLloyd && (hud.mode === 'dojo' || hud.mode === 'boss' || hud.mode === 'city') && (
+            <div className="ninjago-panel rounded-2xl p-2.5 w-48 sm:w-54 space-y-1.5 border-emerald-400/45">
+              <div className="flex items-center justify-between text-[10px] font-black text-emerald-300">
+                <span>LLOYD FORMLARI (Q)</span>
+                <span>%{Math.floor(hud.lloydTransformEnergy)}</span>
+              </div>
+              <div className="h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-emerald-400 via-amber-400 to-purple-500 transition-all"
+                  style={{ width: `${hud.lloydTransformEnergy}%` }}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                {LLOYD_FORM_ORDER.map((fId) => {
+                  const f = LLOYD_FORMS[fId];
+                  const isSelected = hud.lloydForm === fId;
+                  return (
+                    <button
+                      key={fId}
+                      onClick={() => onSelectLloydForm(fId)}
+                      className={`px-2 py-1.5 rounded-lg text-[10px] font-extrabold transition cursor-pointer border truncate ${
+                        isSelected
+                          ? 'text-slate-950 border-white shadow-md'
+                          : 'bg-slate-900/80 text-slate-200 border-white/10 hover:border-amber-400/50'
+                      }`}
+                      style={isSelected ? { backgroundColor: f.colors.aura } : undefined}
+                    >
+                      {f.shortName}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        ) : (
-          <div />
-        )}
+          )}
+        </div>
       </div>
 
-      {/* BOTTOM ACTION HOTBAR (Desktop / Non-touch view) */}
-      {(hud.mode === 'dojo' || hud.mode === 'boss') && !showTouchControls && (
-        <div className="pointer-events-auto mx-auto ninjago-panel rounded-2xl px-3 py-2 flex items-center gap-2 sm:gap-3">
-          <AbilityButton
-            hotkey="1 / Sol Tık"
-            label="Silah Kombo"
-            icon={<Swords className="w-4 h-4" />}
-            color="#fb923c"
-            ready={hud.cooldowns.melee <= 0}
+      {/* DESKTOP BOTTOM ACTION BAR (Center) + DEDICATED LARGE ERGONOMIC WEAPON COMBO BUTTON (Bottom-Right) */}
+      {(hud.mode === 'dojo' || hud.mode === 'boss' || hud.mode === 'city') && !showTouchControls && (
+        <div className="relative flex items-end justify-center w-full pb-1">
+          {/* Secondary Skills Centered Cleanly */}
+          <div className="pointer-events-auto ninjago-panel rounded-2xl px-3 py-2 flex items-center gap-2 sm:gap-2.5">
+            <AbilityButton
+              hotkey="2 / Sağ Tık"
+              label="Element Topu"
+              icon={<Flame className="w-4 h-4" />}
+              color="#38bdf8"
+              ready={hud.cooldowns.ball <= 0 && hud.elementalEnergy >= 16}
+              onClick={onElementBall}
+            />
+            <AbilityButton
+              hotkey="3 / E"
+              label="Spinjitzu"
+              icon={<Wind className="w-4 h-4" />}
+              color="#4ade80"
+              active={hud.spinjitzuActive}
+              ready={hud.cooldowns.spinjitzu <= 0 && hud.elementalEnergy >= 22}
+              onClick={onSpinjitzu}
+            />
+            <AbilityButton
+              hotkey="4 / R"
+              label={hud.dragonActive ? `Ejderha (${hud.dragonTimeLeft.toFixed(1)}s)` : 'Yükselen Ejderha'}
+              icon={<Sparkles className="w-4 h-4" />}
+              color="#facc15"
+              pulse={hud.dragonCharge >= 100 || hud.dragonActive}
+              ready={hud.dragonCharge >= 100 || hud.dragonActive}
+              onClick={onRisingDragon}
+            />
+            <AbilityButton
+              hotkey="Boşluk"
+              label={hud.dragonFormActive ? 'Uç / Atıl' : 'Zıpla / Atıl'}
+              icon={<Shield className="w-4 h-4" />}
+              color="#c084fc"
+              ready={true}
+              onClick={onJump}
+            />
+          </div>
+
+          {/* DEDICATED LARGE ERGONOMIC WEAPON COMBO BUTTON (Bottom-Right, Zero Overlap!) */}
+          <button
             onClick={onMelee}
-          />
-          <AbilityButton
-            hotkey="2 / Sağ Tık"
-            label="Element Topu"
-            icon={<Flame className="w-4 h-4" />}
-            color="#38bdf8"
-            ready={hud.cooldowns.ball <= 0 && hud.elementalEnergy >= 16}
-            onClick={onElementBall}
-          />
-          <AbilityButton
-            hotkey="3 / E"
-            label="Spinjitzu"
-            icon={<Wind className="w-4 h-4" />}
-            color="#4ade80"
-            active={hud.spinjitzuActive}
-            ready={hud.cooldowns.spinjitzu <= 0 && hud.elementalEnergy >= 22}
-            onClick={onSpinjitzu}
-          />
-          <AbilityButton
-            hotkey="4 / R"
-            label="Yükselen Ejderha"
-            icon={<Sparkles className="w-4 h-4" />}
-            color="#facc15"
-            pulse={hud.dragonCharge >= 100}
-            ready={hud.dragonCharge >= 100}
-            onClick={onRisingDragon}
-          />
-          <AbilityButton
-            hotkey="Boşluk"
-            label="Zıpla / Atıl"
-            icon={<Shield className="w-4 h-4" />}
-            color="#c084fc"
-            ready={true}
-            onClick={onJump}
-          />
+            className="pointer-events-auto fixed right-5 bottom-5 w-28 h-28 rounded-full bg-gradient-to-br from-amber-400 via-orange-500 to-rose-600 border-4 border-amber-100/90 text-slate-950 font-black shadow-2xl shadow-orange-500/45 hover:scale-105 active:scale-95 transition cursor-pointer flex flex-col items-center justify-center gap-0.5 z-30"
+          >
+            <Swords className="w-8 h-8" />
+            <span className="text-xs font-black tracking-tight">SİLAH KOMBO</span>
+            <span className="text-[10px] font-bold bg-slate-950/20 px-2 py-0.5 rounded-full">1 / Sol Tık</span>
+          </button>
         </div>
       )}
 
       {/* MOBILE / TABLET ON-SCREEN TOUCH CONTROLS */}
-      {(hud.mode === 'dojo' || hud.mode === 'boss') && showTouchControls && (
+      {(hud.mode === 'dojo' || hud.mode === 'boss' || hud.mode === 'city') && showTouchControls && (
         <MobileControls
           hud={hud}
           onJoystick={onJoystick}
@@ -464,6 +631,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           onSpinjitzu={onSpinjitzu}
           onRisingDragon={onRisingDragon}
           onJump={onJump}
+          onToggleSpecialForm={onToggleSpecialForm}
         />
       )}
 

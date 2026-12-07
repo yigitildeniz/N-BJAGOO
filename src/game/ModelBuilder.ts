@@ -15,6 +15,7 @@ export interface NinjaRig {
   auraRing: THREE.Mesh;
   floatingHalo: THREE.Object3D | null;
   spinWeapons: THREE.Object3D[];
+  dragonWings: THREE.Object3D[];
 }
 
 export interface DragonRig {
@@ -316,9 +317,15 @@ function buildWeapon(
   return { right, left, spinParts };
 }
 
-export function createNinjaRig(character: CharacterConfig, lloydForm: LloydFormId = 'normal'): NinjaRig {
+export function createNinjaRig(
+  character: CharacterConfig,
+  lloydForm: LloydFormId = 'normal',
+  formOpts?: { dragonForm?: boolean; spiritForm?: boolean }
+): NinjaRig {
   const activeLloyd = character.isLloyd ? LLOYD_FORMS[lloydForm] : null;
   const colors = activeLloyd ? activeLloyd.colors : character.colors;
+  const isDragonForm = Boolean(formOpts?.dragonForm && character.hasDragonForm);
+  const isSpiritForm = Boolean(formOpts?.spiritForm && character.hasSpiritForm);
 
   const root = new THREE.Group();
   const bodyGroup = new THREE.Group();
@@ -586,27 +593,112 @@ export function createNinjaRig(character: CharacterConfig, lloydForm: LloydFormI
     }
   }
 
-  // Floating Halo / Power Flares for Golden Lloyd, Golden Oni Lloyd, Emir, and Master Wu
+  // DRAGON FORM WINGS & HORNS (for Emir, Aras, Lloyd, Kai, Zane, Nya, Jay, Cole!)
+  const dragonWings: THREE.Object3D[] = [];
+  if (isDragonForm) {
+    const wingGlowMat = new THREE.MeshBasicMaterial({
+      color: colors.aura,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const wingBoneMat = matGlow(colors.auraSecondary, 1.8);
+
+    // Glowing Elemental Dragon Wings on back
+    for (const s of [-1, 1]) {
+      const wingPivot = new THREE.Group();
+      wingPivot.position.set(s * 0.34, 1.48, -0.26);
+
+      const mainSpar = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.1, 0.08), wingBoneMat);
+      mainSpar.position.set(s * 0.76, 0.35, -0.05);
+      mainSpar.rotation.z = s * 0.32;
+      wingPivot.add(mainSpar);
+
+      const upperMembrane = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.62, 0.04), wingGlowMat);
+      upperMembrane.position.set(s * 0.92, 0.25, -0.06);
+      upperMembrane.rotation.z = s * 0.22;
+      wingPivot.add(upperMembrane);
+
+      const lowerMembrane = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.45, 0.04), wingGlowMat);
+      lowerMembrane.position.set(s * 0.65, -0.22, -0.06);
+      lowerMembrane.rotation.z = -s * 0.12;
+      wingPivot.add(lowerMembrane);
+
+      // Wingtip energy feather spikes
+      for (let f = 0; f < 3; f++) {
+        const feather = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.52, 4), wingBoneMat);
+        feather.position.set(s * (1.45 + f * 0.14), 0.55 - f * 0.32, -0.06);
+        feather.rotation.z = -s * (1.1 + f * 0.18);
+        wingPivot.add(feather);
+      }
+
+      bodyGroup.add(wingPivot);
+      dragonWings.push(wingPivot);
+    }
+
+    // Glowing Swept-Back Elemental Dragon Horns on head
+    for (const s of [-1, 1]) {
+      const dHorn = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.58, 5), wingBoneMat);
+      dHorn.position.set(s * 0.24, 0.42, -0.04);
+      dHorn.rotation.z = -s * 0.42;
+      dHorn.rotation.x = -0.35;
+      headGroup.add(dHorn);
+
+      const dHornTip = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.36, 5), matGlow(colors.aura, 2.0));
+      dHornTip.position.set(s * 0.4, 0.68, -0.18);
+      dHornTip.rotation.z = -s * 0.25;
+      dHornTip.rotation.x = -0.5;
+      headGroup.add(dHornTip);
+    }
+  }
+
+  // USTA WU SPIRIT FORM: Translucent glowing white/gold ghostly energy!
+  if (isSpiritForm) {
+    const spiritMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      emissive: new THREE.Color('#fef08a'),
+      emissiveIntensity: 1.35,
+      transparent: true,
+      opacity: 0.48,
+      roughness: 0.15,
+      metalness: 0.2,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    bodyGroup.traverse((child) => {
+      if ((child as THREE.Mesh).isMesh) {
+        (child as THREE.Mesh).material = spiritMat;
+      }
+    });
+  }
+
+  // Floating Halo / Power Flares for Golden Lloyd, Golden Oni Lloyd, Emir, Dragon Form, and Master Wu
   let floatingHalo: THREE.Object3D | null = null;
   if (
     activeLloyd?.id === 'golden' ||
     activeLloyd?.id === 'golden_oni' ||
     activeLloyd?.id === 'oni' ||
     character.id === 'emir' ||
-    character.id === 'wu'
+    character.id === 'wu' ||
+    isDragonForm
   ) {
     const haloGroup = new THREE.Group();
     haloGroup.position.set(0, 1.4, -0.38);
 
-    const haloColor = activeLloyd?.isGoldenOni
+    const haloColor = isSpiritForm
+      ? '#ffffff'
+      : activeLloyd?.isGoldenOni
       ? '#facc15'
       : activeLloyd?.id === 'oni'
       ? '#a855f7'
       : colors.aura;
 
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(activeLloyd ? 0.62 : 0.48, 0.04, 6, 18),
-      matGlow(haloColor, 1.5)
+      new THREE.TorusGeometry(isDragonForm || isSpiritForm || activeLloyd ? 0.7 : 0.48, 0.045, 6, 18),
+      matGlow(haloColor, isSpiritForm || isDragonForm ? 2.1 : 1.5)
     );
     haloGroup.add(ring);
 
@@ -706,6 +798,7 @@ export function createNinjaRig(character: CharacterConfig, lloydForm: LloydFormI
     auraRing,
     floatingHalo,
     spinWeapons: builtWeapons.spinParts,
+    dragonWings,
   };
 }
 
@@ -1177,4 +1270,92 @@ export function createBossRig(bossId: BossId, variantIndex = 0): BossRig {
     auraRing,
     hitFlashMaterials,
   };
+}
+
+export function createCityCitizenRig(shirtColor = '#38bdf8'): THREE.Group {
+  const root = new THREE.Group();
+  const shirtMat = matStandard(shirtColor, { roughness: 0.55 });
+  const pantsMat = matStandard('#1e293b', { roughness: 0.7 });
+  const skinMat = matStandard('#facc15', { roughness: 0.4 });
+  const hairMat = matStandard('#451a03', { roughness: 0.8 });
+
+  for (const s of [-0.17, 0.17]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.58, 0.26), pantsMat);
+    leg.position.set(s, 0.29, 0);
+    root.add(leg);
+  }
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.68, 0.36), shirtMat);
+  torso.position.y = 0.92;
+  root.add(torso);
+
+  for (const s of [-0.42, 0.42]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.52, 0.2), shirtMat);
+    arm.position.set(s, 0.94, 0);
+    arm.rotation.z = s > 0 ? -0.18 : 0.18;
+    root.add(arm);
+  }
+
+  const head = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.4, 10), skinMat);
+  head.position.y = 1.48;
+  root.add(head);
+
+  const hair = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.16, 0.5), hairMat);
+  hair.position.y = 1.7;
+  root.add(hair);
+
+  addCastShadow(root);
+  return root;
+}
+
+export function createEnergyVehicleRig(): THREE.Group {
+  const root = new THREE.Group();
+  const hullMat = matStandard('#1e293b', { roughness: 0.32, metalness: 0.7 });
+  const trimMat = matStandard('#dc2626', { roughness: 0.3, metalness: 0.5 });
+  const headlightMat = matGlow('#fef08a', 2.4);
+  const reactorMat = matGlow('#f43f5e', 2.6);
+  const hazardMat = matGlow('#fb923c', 2.2);
+
+  // Sleek heavy Ninjago City high-speed energy transport truck
+  const chassis = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.3, 6.2), hullMat);
+  chassis.position.y = 1.05;
+  root.add(chassis);
+
+  const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.15, 2.3), trimMat);
+  cabin.position.set(0, 2.15, 1.45);
+  root.add(cabin);
+
+  const windshield = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.72, 0.12), matGlow('#38bdf8', 1.3));
+  windshield.position.set(0, 2.22, 2.61);
+  root.add(windshield);
+
+  // Unstable pulsing energy reactor core in back
+  const reactorCore = new THREE.Mesh(new THREE.OctahedronGeometry(1.15, 1), reactorMat);
+  reactorCore.position.set(0, 2.45, -1.35);
+  root.add(reactorCore);
+
+  const reactorCage = new THREE.Mesh(new THREE.TorusGeometry(1.35, 0.12, 6, 16), hazardMat);
+  reactorCage.position.set(0, 2.45, -1.35);
+  reactorCage.rotation.x = Math.PI / 2;
+  root.add(reactorCage);
+
+  // Blinding front headlights & bumper
+  for (const s of [-1.05, 1.05]) {
+    const light = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.32, 0.2), headlightMat);
+    light.position.set(s, 1.1, 3.12);
+    root.add(light);
+  }
+
+  // 4 glowing cyber-wheels
+  const wheelMat = matStandard('#09090b', { roughness: 0.8 });
+  for (const x of [-1.65, 1.65]) {
+    for (const z of [-1.9, 1.9]) {
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 0.45, 10), wheelMat);
+      wheel.rotation.z = Math.PI / 2;
+      wheel.position.set(x, 0.62, z);
+      root.add(wheel);
+    }
+  }
+
+  addCastShadow(root);
+  return root;
 }

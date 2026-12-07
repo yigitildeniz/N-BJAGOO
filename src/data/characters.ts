@@ -124,6 +124,7 @@ export const CHARACTERS: CharacterConfig[] = [
       dragonSecondary: '#38bdf8',
     },
     stats: { hp: 230, attack: 26, element: 28, speed: 12.2 },
+    hasDragonForm: true,
   },
   {
     id: 'aras',
@@ -151,6 +152,7 @@ export const CHARACTERS: CharacterConfig[] = [
       dragonSecondary: '#22d3ee',
     },
     stats: { hp: 240, attack: 27, element: 27, speed: 11.8 },
+    hasDragonForm: true,
   },
   {
     id: 'lloyd',
@@ -179,6 +181,7 @@ export const CHARACTERS: CharacterConfig[] = [
     },
     stats: { hp: 250, attack: 26, element: 28, speed: 11.8 },
     isLloyd: true,
+    hasDragonForm: true,
   },
   {
     id: 'kai',
@@ -206,6 +209,7 @@ export const CHARACTERS: CharacterConfig[] = [
       dragonSecondary: '#fbbf24',
     },
     stats: { hp: 225, attack: 29, element: 26, speed: 11.7 },
+    hasDragonForm: true,
   },
   {
     id: 'nya',
@@ -233,6 +237,7 @@ export const CHARACTERS: CharacterConfig[] = [
       dragonSecondary: '#7dd3fc',
     },
     stats: { hp: 230, attack: 25, element: 28, speed: 12.0 },
+    hasDragonForm: true,
   },
   {
     id: 'zane',
@@ -260,6 +265,7 @@ export const CHARACTERS: CharacterConfig[] = [
       dragonSecondary: '#f1f5f9',
     },
     stats: { hp: 245, attack: 25, element: 29, speed: 11.6 },
+    hasDragonForm: true,
   },
   {
     id: 'cole',
@@ -287,6 +293,7 @@ export const CHARACTERS: CharacterConfig[] = [
       dragonSecondary: '#f97316',
     },
     stats: { hp: 280, attack: 31, element: 24, speed: 10.8 },
+    hasDragonForm: true,
   },
   {
     id: 'jay',
@@ -314,6 +321,7 @@ export const CHARACTERS: CharacterConfig[] = [
       dragonSecondary: '#facc15',
     },
     stats: { hp: 215, attack: 26, element: 28, speed: 12.7 },
+    hasDragonForm: true,
   },
   {
     id: 'wu',
@@ -341,6 +349,7 @@ export const CHARACTERS: CharacterConfig[] = [
       dragonSecondary: '#ffffff',
     },
     stats: { hp: 255, attack: 27, element: 31, speed: 11.4 },
+    hasSpiritForm: true,
   },
   {
     id: 'sora',

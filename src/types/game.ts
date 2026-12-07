@@ -68,6 +68,8 @@ export interface CharacterConfig {
     speed: number;    // Movement speed
   };
   isLloyd?: boolean;
+  hasDragonForm?: boolean;
+  hasSpiritForm?: boolean;
 }
 
 export interface LloydFormConfig {
@@ -131,7 +133,19 @@ export type GameMode =
   | 'boss'
   | 'boss_victory'
   | 'defeat'
-  | 'ending';
+  | 'ending'
+  | 'city'
+  | 'city_ending';
+
+export interface CityMissionHud {
+  index: number;      // 0..3
+  total: number;      // 4
+  title: string;
+  objective: string;
+  progress: number;
+  target: number;
+  completedAll: boolean;
+}
 
 export interface TrainingUpgrades {
   hpLevel: number;
@@ -159,6 +173,9 @@ export interface HudState {
   selectedCharacterId: CharacterId;
   lloydForm: LloydFormId;
   lloydTransformEnergy: number; // 0..100
+  dragonFormActive: boolean;
+  spiritFormActive: boolean;
+  specialFormEnergy: number;    // 0..100 for Dragon Form / Spirit Form
   playerHp: number;
   playerMaxHp: number;
   elementalEnergy: number;      // 0..100 (for Elemental Ball & Spinjitzu)
@@ -166,6 +183,7 @@ export interface HudState {
   comboCount: number;
   spinjitzuActive: boolean;
   dragonActive: boolean;
+  dragonTimeLeft: number;
   cooldowns: {
     melee: number;
     ball: number;
@@ -184,12 +202,15 @@ export interface HudState {
   bossSubUnits: BossUnitHud[];
   bossTelegraphWarning: string | null;
   endingStep: 'shower' | 'wu_approach' | 'wu_dialogue' | 'summary';
+  cityMission: CityMissionHud;
+  cityEndingStep: 'approaching' | 'slowmo_leap' | 'flash' | 'credits';
   stats: {
     elapsedSeconds: number;
     bossesDefeated: number;
     maxCombo: number;
     projectilesDeflected: number;
     dragonsSummoned: number;
+    cityMissionsCompleted: number;
   };
   muted: boolean;
   callouts: FloatingCallout[];

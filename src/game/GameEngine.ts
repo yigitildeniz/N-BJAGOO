@@ -3,6 +3,7 @@ import {
   BossUnitHud,
   CharacterConfig,
   CharacterId,
+  CityMissionHud,
   FloatingCallout,
   GameMode,
   HudState,
@@ -17,11 +18,13 @@ import {
   BossRig,
   createBossRig,
   createDragonRig,
+  createEnergyVehicleRig,
   createNinjaRig,
   DragonRig,
   NinjaRig,
 } from './ModelBuilder';
 import { BossArenaWorld, buildBossArenaWorld, buildDojoWorld, DojoWorld } from './EnvironmentBuilder';
+import { buildCityWorld, CityWorld } from './CityWorldBuilder';
 
 interface Projectile {
   mesh: THREE.Mesh;
@@ -64,19 +67,31 @@ interface BossEntity {
   variantIndex: number;
   spinTicks: number;
   attackAnimTimer: number;
+  isMinion?: boolean;
 }
 
-interface ActiveDragonSummon {
-  rig: DragonRig;
-  age: number;
-  duration: number;
-  startPos: THREE.Vector3;
-  targetPos: THREE.Vector3;
-  primaryColor: string;
-  secondaryColor: string;
-  hasStruck: boolean;
-  damage: number;
-}
+const CITY_MISSION_DEFS = [
+  {
+    title: 'Oni Sokak Baskını',
+    objective: 'Neon Meydanı’ndaki 4 Oni Sokak Akıncısını durdur!',
+    target: 4,
+  },
+  {
+    title: 'Vatandaşları Kurtar',
+    objective: 'Oni enerji kafeslerindeki 3 vatandaşı serbest bırak! (Yaklaş veya saldır)',
+    target: 3,
+  },
+  {
+    title: 'Element Parşömenleri',
+    objective: 'Şehre dağılan 4 çalıntı Element Parşömenini topla!',
+    target: 4,
+  },
+  {
+    title: 'Köprü ve Çatı Pususu',
+    objective: 'Oni Şehir Komutanı ve 3 Gölge Akıncısını yen!',
+    target: 4,
+  },
+];
 
 export class GameEngine {
   private container: HTMLElement;
@@ -93,6 +108,7 @@ export class GameEngine {
   private particles: ParticleSystem;
   private dojoWorld: DojoWorld;
   private arenaWorld: BossArenaWorld;
+  private cityWorld: CityWorld;
 
   private rafId = 0;
   private lastTime = 0;
@@ -105,9 +121,17 @@ export class GameEngine {
   private selectedCharacterId: CharacterId = 'emir';
   private lloydForm: LloydFormId = 'normal';
   private lloydTransformEnergy = 100;
+  private dragonFormActive = false;
+  private spiritFormActive = false;
+  private specialFormEnergy = 100;
 
   // Player state
   private playerRig: NinjaRig | null = null;
+  private playerDragonRig: DragonRig | null = null;
+  private risingDragonTimer = 0;
+  private risingDragonTickTimer = 0;
+  private risingDragonPrimary = '#facc15';
+  private risingDragonSecondary = '#ffffff';
   private playerPos = new THREE.Vector3(0, 0, 0);
   private playerVel = new THREE.Vector3(0, 0, 0);
   private playerYaw = 0;
@@ -142,12 +166,24 @@ export class GameEngine {
   // Entities
   private projectiles: Projectile[] = [];
   private meteors: ActiveMeteor[] = [];
-  private activeDragon: ActiveDragonSummon | null = null;
   private bossEntities: BossEntity[] = [];
   private currentBossIndex = 0;
   private bossIntroTimer = 0;
   private bossTelegraphWarning: string | null = null;
   private bossWarningTimer = 0;
+  private zilverSummonTimer = 9.0;
+
+  // Act 2: Ninjago City State & Final Dramatic Cutscene
+  private cityMissionIndex = 0;
+  private cityMissionProgress = 0;
+  private cityEnemies: BossEntity[] = [];
+  private cityEndingGroup: THREE.Group | null = null;
+  private cityEndingLloyd: NinjaRig | null = null;
+  private cityEndingAras: NinjaRig | null = null;
+  private cityEndingVehicle: THREE.Group | null = null;
+  private cityEndingStep: 'approaching' | 'slowmo_leap' | 'flash' | 'credits' = 'approaching';
+  private cityEndingTimer = 0;
+  private cityEndingFlashPlayed = false;
 
   // Ending cutscene
   private endingGroup: THREE.Group | null = null;
@@ -174,6 +210,7 @@ export class GameEngine {
     maxCombo: 0,
     projectilesDeflected: 0,
     dragonsSummoned: 0,
+    cityMissionsCompleted: 0,
   };
   private callouts: (FloatingCallout & { ttl: number })[] = [];
   private nextCalloutId = 1;
@@ -240,6 +277,10 @@ export class GameEngine {
     this.arenaWorld.group.visible = false;
     this.scene.add(this.arenaWorld.group);
 
+    this.cityWorld = buildCityWorld();
+    this.cityWorld.group.visible = false;
+    this.scene.add(this.cityWorld.group);
+
     // Spawn initial lobby character
     this.rebuildPlayerRig();
     this.applyDojoAtmosphere();
@@ -276,19 +317,23 @@ export class GameEngine {
   private computeMeleeDamage(): number {
     const ch = this.getActiveCharacter();
     const lloydMult = ch.isLloyd ? LLOYD_FORMS[this.lloydForm].attackMultiplier : 1;
-    return Math.round((ch.stats.attack + (this.upgrades.weaponLevel - 1) * 8) * lloydMult);
+    const formMult = this.dragonFormActive ? 1.25 : this.spiritFormActive ? 1.2 : 1;
+    return Math.round((ch.stats.attack + (this.upgrades.weaponLevel - 1) * 8) * lloydMult * formMult);
   }
 
   private computeElementDamage(): number {
     const ch = this.getActiveCharacter();
     const lloydMult = ch.isLloyd ? LLOYD_FORMS[this.lloydForm].elementMultiplier : 1;
-    return Math.round((ch.stats.element + (this.upgrades.elementLevel - 1) * 9) * lloydMult);
+    const formMult = this.dragonFormActive ? 1.45 : this.spiritFormActive ? 1.3 : 1;
+    return Math.round((ch.stats.element + (this.upgrades.elementLevel - 1) * 9) * lloydMult * formMult);
   }
 
   private computeMoveSpeed(): number {
     const ch = this.getActiveCharacter();
     const lloydMult = ch.isLloyd ? LLOYD_FORMS[this.lloydForm].speedMultiplier : 1;
-    return ch.stats.speed * lloydMult * (this.spinjitzuTimer > 0 ? 1.38 : 1);
+    const formMult = this.dragonFormActive ? 1.32 : this.spiritFormActive ? 1.15 : 1;
+    const dragonUltMult = this.risingDragonTimer > 0 ? 1.85 : 1;
+    return ch.stats.speed * lloydMult * formMult * dragonUltMult * (this.spinjitzuTimer > 0 ? 1.38 : 1);
   }
 
   private rebuildPlayerRig(): void {
@@ -296,9 +341,16 @@ export class GameEngine {
       this.scene.remove(this.playerRig.root);
     }
     const ch = this.getActiveCharacter();
-    this.playerRig = createNinjaRig(ch, this.lloydForm);
+    if (!ch.hasDragonForm) this.dragonFormActive = false;
+    if (!ch.hasSpiritForm) this.spiritFormActive = false;
+
+    this.playerRig = createNinjaRig(ch, this.lloydForm, {
+      dragonForm: this.dragonFormActive,
+      spiritForm: this.spiritFormActive,
+    });
     this.playerRig.root.position.copy(this.playerPos);
     this.playerRig.root.rotation.y = this.playerYaw;
+    this.playerRig.root.visible = this.risingDragonTimer <= 0;
     this.scene.add(this.playerRig.root);
 
     this.playerMaxHp = this.computeMaxHp();
@@ -307,6 +359,16 @@ export class GameEngine {
     } else {
       this.playerHp = Math.min(this.playerHp, this.playerMaxHp);
     }
+  }
+
+  private applyCityAtmosphere(): void {
+    this.scene.background = new THREE.Color('#0c1528');
+    this.scene.fog = new THREE.FogExp2('#0f1d36', 0.009);
+    this.hemiLight.color.set('#bae6fd');
+    this.hemiLight.groundColor.set('#1e1b4b');
+    this.hemiLight.intensity = 1.05;
+    this.dirLight.color.set('#fef9c3');
+    this.dirLight.intensity = 1.65;
   }
 
   private applyDojoAtmosphere(goldenVictory = false): void {
@@ -355,13 +417,22 @@ export class GameEngine {
     }
     this.meteors = [];
 
-    if (this.activeDragon) {
-      this.scene.remove(this.activeDragon.rig.root);
-      this.activeDragon = null;
+    if (this.playerDragonRig) {
+      this.scene.remove(this.playerDragonRig.root);
+      this.playerDragonRig = null;
+      this.risingDragonTimer = 0;
     }
 
     this.clearBossEntities();
+    this.clearCityEnemies();
     this.particles.clearTelegraphs();
+  }
+
+  private clearCityEnemies(): void {
+    for (const e of this.cityEnemies) {
+      this.scene.remove(e.rig.root);
+    }
+    this.cityEnemies = [];
   }
 
   private clearBossEntities(): void {
@@ -376,6 +447,13 @@ export class GameEngine {
       this.scene.remove(this.endingGroup);
       this.endingGroup = null;
       this.endingWuRig = null;
+    }
+    if (this.cityEndingGroup) {
+      this.scene.remove(this.cityEndingGroup);
+      this.cityEndingGroup = null;
+      this.cityEndingLloyd = null;
+      this.cityEndingAras = null;
+      this.cityEndingVehicle = null;
     }
   }
 
@@ -409,6 +487,8 @@ export class GameEngine {
     if (this.selectedCharacterId === id) return;
     this.selectedCharacterId = id;
     this.lloydForm = 'normal';
+    this.dragonFormActive = false;
+    this.spiritFormActive = false;
     this.rebuildPlayerRig();
     const colors = this.getActiveColors();
     this.particles.burst(
@@ -421,7 +501,76 @@ export class GameEngine {
       3.5
     );
     this.audio.playUpgrade();
+    if (this.mode === 'city') {
+      this.addCallout(`${CHARACTER_MAP[id].name} Seçildi!`, colors.aura);
+    }
     this.pushHudState();
+  }
+
+  public toggleSpecialForm(): void {
+    this.audio.unlock();
+    const ch = this.getActiveCharacter();
+    if (!ch.hasDragonForm && !ch.hasSpiritForm) return;
+    if (this.risingDragonTimer > 0) return;
+
+    if (ch.hasDragonForm) {
+      if (!this.dragonFormActive) {
+        if (this.mode !== 'lobby' && this.specialFormEnergy < 12) {
+          this.addCallout('Ejderha Formu Enerjisi Yetersiz!', '#f87171');
+          return;
+        }
+        this.dragonFormActive = true;
+        this.rebuildPlayerRig();
+        const colors = this.getActiveColors();
+        this.particles.burst(
+          new THREE.Vector3(this.playerPos.x, this.playerPos.y + 1.4, this.playerPos.z),
+          colors.aura,
+          colors.auraSecondary,
+          36,
+          10,
+          1.3,
+          5
+        );
+        this.particles.spawnShockwave(this.playerPos, colors.aura, 0.8, 6.8, 0.5);
+        this.audio.playDragonRoar();
+        if (this.mode !== 'lobby') {
+          this.addCallout('EJDERHA FORMU AKTİF! (Uçmak için Boşluk)', colors.aura, true);
+        }
+      } else {
+        this.dragonFormActive = false;
+        this.rebuildPlayerRig();
+        if (this.mode !== 'lobby') this.addCallout('Ejderha Formu Kapatıldı', '#cbd5e1');
+      }
+      this.pushHudState();
+    } else if (ch.hasSpiritForm) {
+      if (!this.spiritFormActive) {
+        if (this.mode !== 'lobby' && this.specialFormEnergy < 12) {
+          this.addCallout('Ruh Formu Enerjisi Yetersiz!', '#f87171');
+          return;
+        }
+        this.spiritFormActive = true;
+        this.rebuildPlayerRig();
+        this.particles.burst(
+          new THREE.Vector3(this.playerPos.x, this.playerPos.y + 1.4, this.playerPos.z),
+          '#ffffff',
+          '#fef08a',
+          36,
+          9,
+          1.3,
+          4.5
+        );
+        this.particles.spawnShockwave(this.playerPos, '#fef08a', 0.8, 6.5, 0.55);
+        this.audio.playWuChime();
+        if (this.mode !== 'lobby') {
+          this.addCallout('USTA WU: RUH FORMU AKTİF (DOKUNULMAZ)!', '#fef08a', true);
+        }
+      } else {
+        this.spiritFormActive = false;
+        this.rebuildPlayerRig();
+        if (this.mode !== 'lobby') this.addCallout('Ruh Formu Kapatıldı', '#cbd5e1');
+      }
+      this.pushHudState();
+    }
   }
 
   public setLloydForm(form: LloydFormId): void {
@@ -469,6 +618,7 @@ export class GameEngine {
     this.mode = 'dojo';
     this.dojoWorld.group.visible = true;
     this.arenaWorld.group.visible = false;
+    this.cityWorld.group.visible = false;
     this.applyDojoAtmosphere(false);
     this.audio.setTrack('lobby');
 
@@ -480,6 +630,7 @@ export class GameEngine {
     this.elementalEnergy = 100;
     this.dragonCharge = Math.max(this.dragonCharge, 60);
     this.lloydTransformEnergy = 100;
+    this.specialFormEnergy = 100;
     this.spinjitzuTimer = 0;
 
     if (this.playerRig) {
@@ -501,6 +652,7 @@ export class GameEngine {
     this.mode = 'lobby';
     this.dojoWorld.group.visible = true;
     this.arenaWorld.group.visible = false;
+    this.cityWorld.group.visible = false;
     this.applyDojoAtmosphere(false);
     this.audio.setTrack('lobby');
 
@@ -508,9 +660,114 @@ export class GameEngine {
     this.playerVel.set(0, 0, 0);
     this.playerYaw = 0;
     this.spinjitzuTimer = 0;
+    this.dragonFormActive = false;
+    this.spiritFormActive = false;
     this.rebuildPlayerRig();
     if (this.playerRig) this.playerRig.root.visible = true;
     this.pushHudState();
+  }
+
+  public enterNinjagoCity(): void {
+    this.audio.unlock();
+    this.clearCombatObjects();
+    this.clearEndingStage();
+    this.particles.clearAll();
+
+    this.mode = 'city';
+    this.dojoWorld.group.visible = false;
+    this.arenaWorld.group.visible = false;
+    this.cityWorld.group.visible = true;
+    this.applyCityAtmosphere();
+    this.audio.setTrack('lobby');
+
+    // Reset city mission props
+    for (const tc of this.cityWorld.trappedCitizens) {
+      tc.rescued = false;
+      tc.cageMesh.visible = true;
+    }
+    for (const sc of this.cityWorld.scrolls) {
+      sc.collected = false;
+    }
+
+    this.playerPos.set(0, 0, 14);
+    this.playerVel.set(0, 0, 0);
+    this.playerYaw = Math.PI;
+    this.playerMaxHp = this.computeMaxHp();
+    this.playerHp = this.playerMaxHp;
+    this.elementalEnergy = 100;
+    this.dragonCharge = 100;
+    this.lloydTransformEnergy = 100;
+    this.specialFormEnergy = 100;
+    this.spinjitzuTimer = 0;
+
+    this.rebuildPlayerRig();
+    if (this.playerRig) {
+      this.playerRig.root.visible = true;
+      this.playerRig.root.position.copy(this.playerPos);
+      this.playerRig.root.rotation.y = this.playerYaw;
+    }
+
+    this.startCityMission(0);
+    this.addCallout('NİNJAGO ŞEHRİNE HOŞ GELDİN!', '#38bdf8', true);
+    this.pushHudState();
+  }
+
+  private startCityMission(index: number): void {
+    this.clearCityEnemies();
+    this.cityMissionIndex = index;
+    this.cityMissionProgress = 0;
+    this.cityWorld.setMissionVisibility(index);
+
+    if (index === 0) {
+      // Mission 1: Stop 4 Oni Street Raiders in Neon Plaza
+      const coords: [number, number][] = [
+        [-10, -4],
+        [10, -4],
+        [-7, 6],
+        [7, 6],
+      ];
+      coords.forEach(([x, z], i) => this.spawnCityEnemy(`Oni Akıncısı ${i + 1}`, new THREE.Vector3(x, 0, z), 160, 0.95));
+      this.addCallout('GÖREV 1: Oni Sokak Baskınını Durdur!', '#facc15', true);
+    } else if (index === 1) {
+      // Mission 2: Rescue 3 trapped citizens
+      this.addCallout('GÖREV 2: Mahsur Kalan 3 Vatandaşı Kurtar!', '#34d399', true);
+    } else if (index === 2) {
+      // Mission 3: Collect 4 stolen elemental scrolls
+      this.addCallout('GÖREV 3: 4 Element Parşömenini Topla!', '#38bdf8', true);
+    } else if (index === 3) {
+      // Mission 4: Bridge & Rooftop Ambush (Commander + 3 Raiders)
+      this.spawnCityEnemy('Oni Şehir Komutanı', new THREE.Vector3(0, 0, -21), 340, 1.32);
+      this.spawnCityEnemy('Gölge Akıncısı 1', new THREE.Vector3(-8, 0, -17), 170, 0.98);
+      this.spawnCityEnemy('Gölge Akıncısı 2', new THREE.Vector3(8, 0, -17), 170, 0.98);
+      this.spawnCityEnemy('Gölge Akıncısı 3', new THREE.Vector3(0, 0, -13), 170, 0.98);
+      this.addCallout('SON GÖREV: Köprü Pususu — Oni Komutanını Yen!', '#fb7185', true);
+    }
+    this.pushHudState();
+  }
+
+  private spawnCityEnemy(name: string, pos: THREE.Vector3, hp: number, scale: number): void {
+    const rig = createBossRig('normal_oni', 0);
+    rig.root.scale.setScalar(scale);
+    rig.root.position.copy(pos);
+    this.scene.add(rig.root);
+    this.cityEnemies.push({
+      name,
+      rig,
+      pos: pos.clone(),
+      vel: new THREE.Vector3(),
+      yaw: 0,
+      hp,
+      maxHp: hp,
+      alive: true,
+      attackTimer: 1.5 + Math.random() * 1.4,
+      actionState: 'chase',
+      actionTimer: 0,
+      dashDir: new THREE.Vector3(),
+      hitFlash: 0,
+      variantIndex: 0,
+      spinTicks: 0,
+      attackAnimTimer: 0,
+    });
   }
 
   public startBossRush(stageIndex = 0): void {
@@ -526,6 +783,7 @@ export class GameEngine {
 
     this.dojoWorld.group.visible = false;
     this.arenaWorld.group.visible = true;
+    this.cityWorld.group.visible = false;
     this.applyBossAtmosphere(this.currentBossIndex);
     this.audio.setTrack('boss');
     this.audio.playBossIntro();
@@ -538,8 +796,10 @@ export class GameEngine {
     this.elementalEnergy = 100;
     this.dragonCharge = Math.max(this.dragonCharge, 55);
     this.lloydTransformEnergy = 100;
+    this.specialFormEnergy = 100;
     this.spinjitzuTimer = 0;
     this.invulnTimer = 0.6;
+    this.zilverSummonTimer = 7.5;
 
     if (this.playerRig) {
       this.playerRig.root.visible = true;
@@ -577,9 +837,12 @@ export class GameEngine {
       maxCombo: 0,
       projectilesDeflected: 0,
       dragonsSummoned: 0,
+      cityMissionsCompleted: 0,
     };
     this.currentBossIndex = 0;
     this.lloydForm = 'normal';
+    this.dragonFormActive = false;
+    this.spiritFormActive = false;
     this.returnToLobby();
   }
 
@@ -642,16 +905,36 @@ export class GameEngine {
     this.joyInput.set(x, y);
   }
 
+  private isPlayableMode(): boolean {
+    return this.mode === 'dojo' || this.mode === 'boss' || this.mode === 'city';
+  }
+
   public triggerJumpOrDash(): void {
     this.audio.unlock();
-    if (this.mode !== 'dojo' && this.mode !== 'boss') return;
+    if (!this.isPlayableMode()) return;
+
+    // While physically transformed into Rising Dragon, Space triggers a blazing Dragon Dash Surge!
+    if (this.risingDragonTimer > 0) {
+      if (this.cooldowns.dash <= 0) {
+        this.performDashBurst();
+        this.particles.spawnShockwave(this.playerPos, this.risingDragonPrimary, 1.0, 6.5, 0.4);
+      }
+      return;
+    }
+
+    // Dragon Form grants hover/flight upward boost even in mid-air!
+    if (this.dragonFormActive && !this.playerGrounded) {
+      this.playerVel.y = Math.max(this.playerVel.y, 9.2);
+      const colors = this.getActiveColors();
+      this.particles.burst(this.playerPos, colors.aura, colors.auraSecondary, 10, 5, 0.75, -1, 0.35);
+      return;
+    }
 
     if (this.playerGrounded) {
-      this.playerVel.y = 12.6;
+      this.playerVel.y = this.dragonFormActive ? 14.5 : 12.6;
       this.playerGrounded = false;
       const colors = this.getActiveColors();
       this.particles.burst(this.playerPos, colors.aura, '#ffffff', 10, 4.5, 0.75, 1.5, 0.35);
-      // Also perform forward micro-dash boost if moving!
       if (this.cooldowns.dash <= 0) {
         this.performDashBurst();
       }
@@ -681,8 +964,25 @@ export class GameEngine {
 
   public triggerMelee(): void {
     this.audio.unlock();
-    if (this.mode !== 'dojo' && this.mode !== 'boss') return;
+    if (!this.isPlayableMode()) return;
     if (this.cooldowns.melee > 0) return;
+
+    // While in Rising Dragon 3D Dragon form, attack unleashes a massive Dragon Dive-Dash Burst!
+    if (this.risingDragonTimer > 0) {
+      this.faceNearestTarget(24);
+      this.cooldowns.melee = 0.35;
+      this.dashTimer = 0.25;
+      this.dashDir.set(Math.sin(this.playerYaw), 0, Math.cos(this.playerYaw)).normalize();
+      const burstDmg = Math.round(this.computeElementDamage() * 2.4 + this.computeMeleeDamage());
+      this.particles.spawnShockwave(this.playerPos, this.risingDragonPrimary, 1.0, 8.5, 0.45);
+      this.particles.burst(this.playerPos, this.risingDragonPrimary, this.risingDragonSecondary, 24, 11, 1.2, 4);
+      this.audio.playDragonRoar();
+      this.cameraShake = 0.35;
+      if (this.mode === 'boss') this.hitBossesInArea(this.playerPos, 7.5, burstDmg, true);
+      else if (this.mode === 'city') this.hitCityEnemiesInArea(this.playerPos, 7.5, burstDmg, true);
+      else if (this.mode === 'dojo') this.hitDojoTargetsInArea(this.playerPos, 7.5, burstDmg, true);
+      return;
+    }
 
     this.faceNearestTarget(11);
     this.cooldowns.melee = 0.28;
@@ -703,27 +1003,20 @@ export class GameEngine {
 
     const dmg = Math.round(this.computeMeleeDamage() * (this.meleeStep === 2 ? 1.4 : 1.0));
     const reach = this.meleeStep === 2 ? 4.4 : 3.6;
+    const hitCenter = new THREE.Vector3(this.playerPos.x + fwdX * 1.5, this.playerPos.y + 1, this.playerPos.z + fwdZ * 1.5);
 
     if (this.mode === 'dojo') {
-      this.hitDojoTargetsInArea(
-        new THREE.Vector3(this.playerPos.x + fwdX * 1.4, this.playerPos.y + 1, this.playerPos.z + fwdZ * 1.4),
-        reach,
-        dmg,
-        false
-      );
+      this.hitDojoTargetsInArea(hitCenter, reach, dmg, false);
     } else if (this.mode === 'boss') {
-      this.hitBossesInArea(
-        new THREE.Vector3(this.playerPos.x + fwdX * 1.5, this.playerPos.y + 1, this.playerPos.z + fwdZ * 1.5),
-        reach,
-        dmg,
-        this.meleeStep === 2
-      );
+      this.hitBossesInArea(hitCenter, reach, dmg, this.meleeStep === 2);
+    } else if (this.mode === 'city') {
+      this.hitCityEnemiesInArea(hitCenter, reach, dmg, this.meleeStep === 2);
     }
   }
 
   public triggerElementBall(): void {
     this.audio.unlock();
-    if (this.mode !== 'dojo' && this.mode !== 'boss') return;
+    if (!this.isPlayableMode()) return;
     if (this.cooldowns.ball > 0) return;
     if (this.elementalEnergy < 16) {
       this.addCallout('Element Enerjisi Doluyor...', '#94a3b8');
@@ -786,7 +1079,8 @@ export class GameEngine {
 
   public triggerSpinjitzu(): void {
     this.audio.unlock();
-    if (this.mode !== 'dojo' && this.mode !== 'boss') return;
+    if (!this.isPlayableMode()) return;
+    if (this.risingDragonTimer > 0) return;
     if (this.spinjitzuTimer > 0) return;
     if (this.cooldowns.spinjitzu > 0) return;
     if (this.elementalEnergy < 22) {
@@ -809,50 +1103,78 @@ export class GameEngine {
 
   public triggerRisingDragon(): void {
     this.audio.unlock();
-    if (this.mode !== 'dojo' && this.mode !== 'boss') return;
-    if (this.dragonCharge < 100 || this.activeDragon) {
+    if (!this.isPlayableMode()) return;
+    if (this.dragonCharge < 100 || this.risingDragonTimer > 0) {
       if (this.dragonCharge < 100) {
         this.addCallout(`Ejderha Enerjisi %${Math.floor(this.dragonCharge)} — Saldırarak Doldur!`, '#facc15');
       }
       return;
     }
 
+    // UPGRADED RISING DRAGON TECHNIQUE: Ninja physically transforms into a full 3D Elemental Dragon!
     this.faceNearestTarget(32);
     this.dragonCharge = 0;
     this.cooldowns.dragon = 2.0;
-    this.invulnTimer = Math.max(this.invulnTimer, 2.0);
+    this.spinjitzuTimer = 0;
+    this.risingDragonTimer = 4.6;
+    this.risingDragonTickTimer = 0.05;
+    this.invulnTimer = Math.max(this.invulnTimer, 4.8);
     this.stats.dragonsSummoned += 1;
-
-    // Vault player dramatically skyward!
-    this.playerVel.y = 11.5;
-    this.playerGrounded = false;
 
     const ch = this.getActiveCharacter();
     const colors = this.getActiveColors();
-    const dragonRig = createDragonRig(colors.dragonPrimary, colors.dragonSecondary);
-    this.scene.add(dragonRig.root);
+    this.risingDragonPrimary = colors.dragonPrimary;
+    this.risingDragonSecondary = colors.dragonSecondary;
 
-    // Find target point (nearest alive boss, or nearest dummy/ahead)
-    const targetPos = this.findPrimaryTargetPosition();
-    const startPos = new THREE.Vector3(this.playerPos.x, this.playerPos.y + 2.4, this.playerPos.z);
+    if (this.playerDragonRig) {
+      this.scene.remove(this.playerDragonRig.root);
+    }
+    this.playerDragonRig = createDragonRig(colors.dragonPrimary, colors.dragonSecondary);
+    this.playerDragonRig.root.scale.setScalar(1.22);
+    this.playerDragonRig.root.position.set(this.playerPos.x, 2.5, this.playerPos.z);
+    this.playerDragonRig.root.rotation.y = this.playerYaw;
+    this.scene.add(this.playerDragonRig.root);
 
-    this.activeDragon = {
-      rig: dragonRig,
-      age: 0,
-      duration: 1.9,
-      startPos,
-      targetPos,
-      primaryColor: colors.dragonPrimary,
-      secondaryColor: colors.dragonSecondary,
-      hasStruck: false,
-      damage: Math.round(this.computeElementDamage() * 5.2 + this.computeMeleeDamage() * 2.2),
-    };
+    if (this.playerRig) {
+      this.playerRig.root.visible = false;
+    }
 
-    this.particles.spawnShockwave(this.playerPos, colors.dragonPrimary, 1.0, 9.0, 0.65);
-    this.particles.burst(startPos, colors.dragonPrimary, colors.dragonSecondary, 38, 12, 1.4, 6);
+    // Initial transformation shockwave & roar
+    this.particles.spawnShockwave(this.playerPos, colors.dragonPrimary, 1.0, 11.5, 0.65);
+    this.particles.burst(
+      new THREE.Vector3(this.playerPos.x, this.playerPos.y + 2.2, this.playerPos.z),
+      colors.dragonPrimary,
+      colors.dragonSecondary,
+      46,
+      14,
+      1.5,
+      6.5
+    );
     this.audio.playDragonRoar();
-    this.cameraShake = 0.5;
-    this.addCallout(`YÜKSELEN EJDERHA: ${ch.dragonName.toUpperCase()}!`, colors.dragonSecondary, true);
+    this.cameraShake = 0.55;
+    this.addCallout(`YÜKSELEN EJDERHA DÖNÜŞÜMÜ: ${ch.dragonName.toUpperCase()}!`, colors.dragonSecondary, true);
+    this.pushHudState();
+  }
+
+  private endRisingDragonTransform(): void {
+    if (this.playerDragonRig) {
+      this.scene.remove(this.playerDragonRig.root);
+      this.playerDragonRig = null;
+    }
+    this.risingDragonTimer = 0;
+    if (this.playerRig) {
+      this.playerRig.root.visible = true;
+    }
+    this.particles.spawnShockwave(this.playerPos, this.risingDragonPrimary, 0.8, 9.5, 0.55);
+    this.particles.burst(
+      new THREE.Vector3(this.playerPos.x, this.playerPos.y + 1.8, this.playerPos.z),
+      this.risingDragonPrimary,
+      this.risingDragonSecondary,
+      32,
+      10,
+      1.2,
+      5
+    );
     this.pushHudState();
   }
 
@@ -899,6 +1221,15 @@ export class GameEngine {
         if (d < bestDist) {
           bestDist = d;
           bestPos = b.pos;
+        }
+      }
+    } else if (this.mode === 'city') {
+      for (const e of this.cityEnemies) {
+        if (!e.alive) continue;
+        const d = e.pos.distanceTo(this.playerPos);
+        if (d < bestDist) {
+          bestDist = d;
+          bestPos = e.pos;
         }
       }
     } else if (this.mode === 'dojo') {
@@ -1000,6 +1331,9 @@ export class GameEngine {
     if (this.getActiveCharacter().isLloyd) {
       this.lloydTransformEnergy = Math.min(100, this.lloydTransformEnergy + 4.5);
     }
+    if (this.getActiveCharacter().hasDragonForm || this.getActiveCharacter().hasSpiritForm) {
+      this.specialFormEnergy = Math.min(100, this.specialFormEnergy + 4.0);
+    }
 
     const colors = this.getActiveColors();
     this.particles.burst(
@@ -1029,9 +1363,23 @@ export class GameEngine {
       this.particles.spawnShockwave(boss.pos, '#facc15', 1, 10, 0.7);
       this.scene.remove(boss.rig.root);
 
-      // Check if all bosses in this stage are defeated
-      const anyAlive = this.bossEntities.some((b) => b.alive);
-      if (!anyAlive) {
+      if (boss.isMinion) {
+        this.upgrades.chiPoints += 15;
+        this.dragonCharge = Math.min(100, this.dragonCharge + 15);
+        this.addCallout(`${boss.name} Yok Edildi! +15 Chi`, '#facc15');
+        return;
+      }
+
+      // Check if all main bosses in this stage are defeated (dissolve remaining minions!)
+      const anyMainAlive = this.bossEntities.some((b) => b.alive && !b.isMinion);
+      if (!anyMainAlive) {
+        for (const m of this.bossEntities) {
+          if (m.alive && m.isMinion) {
+            m.alive = false;
+            this.scene.remove(m.rig.root);
+            this.particles.burst(m.pos, '#facc15', '#ffffff', 16, 8, 1.0, 4);
+          }
+        }
         this.onStageBossDefeated();
       } else {
         this.addCallout(`${boss.name} Yenildi!`, '#facc15', true);
@@ -1069,7 +1417,28 @@ export class GameEngine {
   }
 
   private damagePlayer(amount: number, drainEnergy = false): void {
-    if (this.invulnTimer > 0 || this.mode !== 'boss') return;
+    if (this.mode !== 'boss' && this.mode !== 'city') return;
+
+    // USTA WU SPIRIT FORM: 100% immune to all enemy damage!
+    if (this.spiritFormActive) {
+      if (this.invulnTimer <= 0) {
+        this.invulnTimer = 0.45;
+        this.particles.burst(
+          new THREE.Vector3(this.playerPos.x, this.playerPos.y + 1.3, this.playerPos.z),
+          '#ffffff',
+          '#fef08a',
+          12,
+          6,
+          0.9,
+          2.5
+        );
+        this.audio.playDeflect();
+        this.addCallout('RUH FORMU: HASARSIZ!', '#fef08a');
+      }
+      return;
+    }
+
+    if (this.invulnTimer > 0 || this.risingDragonTimer > 0) return;
 
     this.playerHp = Math.max(0, this.playerHp - amount);
     this.invulnTimer = 0.65;
@@ -1094,10 +1463,157 @@ export class GameEngine {
     this.audio.playPlayerHurt();
 
     if (this.playerHp <= 0) {
-      this.mode = 'defeat';
-      this.particles.clearTelegraphs();
-      this.addCallout('Yenildin! Dojo’da Güçlenip Tekrar Dene!', '#ef4444', true);
+      if (this.mode === 'city') {
+        // In Ninjago City, ninja recovers at Central Plaza cleanly
+        this.playerHp = this.playerMaxHp;
+        this.playerPos.set(0, 0, 12);
+        this.invulnTimer = 1.5;
+        this.addCallout('Şehir Meydanında Yeniden Toparlandın!', '#38bdf8', true);
+        this.pushHudState();
+      } else {
+        this.mode = 'defeat';
+        this.particles.clearTelegraphs();
+        this.addCallout('Yenildin! Dojo’da Güçlenip Tekrar Dene!', '#ef4444', true);
+        this.pushHudState();
+      }
+    }
+  }
+
+  private hitCityEnemiesInArea(center: THREE.Vector3, radius: number, damage: number, heavy: boolean): void {
+    // Also shatter Oni cages in Mission 2 if attacked!
+    if (this.cityMissionIndex === 1) {
+      for (const tc of this.cityWorld.trappedCitizens) {
+        if (tc.rescued) continue;
+        const d = Math.hypot(tc.pos.x - center.x, tc.pos.z - center.z);
+        if (d <= radius + 1.8) {
+          this.rescueTrappedCitizen(tc.id);
+        }
+      }
+    }
+
+    for (const e of this.cityEnemies) {
+      if (!e.alive) continue;
+      const dist = Math.hypot(e.pos.x - center.x, e.pos.z - center.z);
+      if (dist <= radius + 1.1) {
+        this.damageCityEnemy(e, damage, heavy);
+      }
+    }
+  }
+
+  private damageCityEnemy(enemy: BossEntity, amount: number, heavy = false): void {
+    if (!enemy.alive) return;
+    enemy.hp = Math.max(0, enemy.hp - amount);
+    enemy.hitFlash = 0.16;
+
+    this.comboCount += 1;
+    this.comboResetTimer = 3.2;
+    if (this.comboCount > this.stats.maxCombo) this.stats.maxCombo = this.comboCount;
+    this.dragonCharge = Math.min(100, this.dragonCharge + (heavy ? 14 : 7));
+    this.elementalEnergy = Math.min(100, this.elementalEnergy + 6);
+    if (this.getActiveCharacter().hasDragonForm || this.getActiveCharacter().hasSpiritForm) {
+      this.specialFormEnergy = Math.min(100, this.specialFormEnergy + 6);
+    }
+
+    const colors = this.getActiveColors();
+    this.particles.burst(
+      new THREE.Vector3(enemy.pos.x, 1.5, enemy.pos.z),
+      colors.aura,
+      '#ffffff',
+      heavy ? 20 : 10,
+      7,
+      0.95,
+      3
+    );
+    this.audio.playHit(heavy);
+
+    if (enemy.hp <= 0) {
+      enemy.alive = false;
+      this.scene.remove(enemy.rig.root);
+      this.particles.burst(enemy.pos, '#facc15', '#a855f7', 30, 10, 1.2, 5);
+      this.particles.spawnShockwave(enemy.pos, '#facc15', 0.8, 6.5, 0.5);
+      this.upgrades.chiPoints += 20;
+      this.cityMissionProgress += 1;
+      this.addCallout(`${enemy.name} Yenildi!`, '#4ade80');
+      this.checkCityMissionComplete();
+    }
+  }
+
+  private rescueTrappedCitizen(id: number): void {
+    const tc = this.cityWorld.trappedCitizens.find((c) => c.id === id);
+    if (!tc || tc.rescued) return;
+    tc.rescued = true;
+    tc.cageMesh.visible = false;
+    tc.root.visible = false;
+    this.particles.burst(new THREE.Vector3(tc.pos.x, 1.5, tc.pos.z), '#34d399', '#facc15', 28, 9, 1.1, 4.5);
+    this.particles.spawnShockwave(tc.pos, '#34d399', 0.8, 6.0, 0.5);
+    this.audio.playUpgrade();
+    this.cityMissionProgress += 1;
+    this.addCallout('Vatandaş Kurtarıldı! Teşekkürler Ninja!', '#34d399', true);
+    this.checkCityMissionComplete();
+  }
+
+  private checkCityMissionComplete(): void {
+    const def = CITY_MISSION_DEFS[this.cityMissionIndex];
+    if (!def) return;
+    if (this.cityMissionProgress >= def.target) {
+      this.stats.cityMissionsCompleted = Math.max(this.stats.cityMissionsCompleted, this.cityMissionIndex + 1);
+      this.audio.playUpgrade();
+      this.playerHp = this.playerMaxHp;
+      if (this.cityMissionIndex + 1 < CITY_MISSION_DEFS.length) {
+        this.startCityMission(this.cityMissionIndex + 1);
+      } else {
+        // ALL NINJAGO CITY MISSIONS COMPLETED -> TRIGGER FINAL DRAMATIC LLOYD & ARAS CUTSCENE!
+        this.beginCityEndingCutscene();
+      }
+    } else {
       this.pushHudState();
+    }
+  }
+
+  private summonZilverOniMinions(zilverPos: THREE.Vector3): void {
+    const activeMinions = this.bossEntities.filter((b) => b.alive && b.isMinion).length;
+    if (activeMinions >= 3) return;
+    const toSpawn = Math.min(2, 3 - activeMinions);
+
+    this.setBossWarning('YIKIM SİLAHLI ZİLVER: ONİ HİZMETKARLARI ÇAĞIRDI!');
+    this.audio.playBossIntro();
+
+    for (let i = 0; i < toSpawn; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spawnPos = new THREE.Vector3(
+        zilverPos.x + Math.cos(ang) * 6.5,
+        0,
+        zilverPos.z + Math.sin(ang) * 6.5
+      );
+      this.clampToArena(spawnPos, 20);
+
+      const rig = createBossRig('normal_oni', 0);
+      rig.root.scale.setScalar(0.95);
+      rig.root.position.copy(spawnPos);
+      this.scene.add(rig.root);
+
+      this.particles.spawnShockwave(spawnPos, '#c026d3', 0.6, 5.2, 0.5);
+      this.particles.burst(new THREE.Vector3(spawnPos.x, 1.5, spawnPos.z), '#9333ea', '#e11d48', 24, 8, 1.1, 4);
+
+      this.bossEntities.push({
+        name: 'Oni Hizmetkarı',
+        rig,
+        pos: spawnPos,
+        vel: new THREE.Vector3(),
+        yaw: 0,
+        hp: 175,
+        maxHp: 175,
+        alive: true,
+        attackTimer: 1.8 + i * 0.6,
+        actionState: 'chase',
+        actionTimer: 0,
+        dashDir: new THREE.Vector3(),
+        hitFlash: 0,
+        variantIndex: i + 1,
+        spinTicks: 0,
+        attackAnimTimer: 0,
+        isMinion: true,
+      });
     }
   }
 
@@ -1223,9 +1739,22 @@ export class GameEngine {
 
   private updateBosses(dt: number, time: number): void {
     const cfg = BOSSES[this.currentBossIndex];
-    const totalHp = this.bossEntities.reduce((s, b) => s + b.hp, 0);
-    const totalMax = this.bossEntities.reduce((s, b) => s + b.maxHp, 0);
+    const mainBosses = this.bossEntities.filter((b) => !b.isMinion);
+    const totalHp = mainBosses.reduce((s, b) => s + b.hp, 0);
+    const totalMax = Math.max(1, mainBosses.reduce((s, b) => s + b.maxHp, 0));
     const phase2 = totalHp < totalMax * 0.5;
+
+    // Periodic Normal Oni minion summon for Boss 6: Yıkım Silahlı Zilver!
+    if (cfg.id === 'zilver') {
+      const zilver = mainBosses.find((b) => b.alive);
+      if (zilver) {
+        this.zilverSummonTimer -= dt * (phase2 ? 1.3 : 1.0);
+        if (this.zilverSummonTimer <= 0) {
+          this.zilverSummonTimer = 11.5;
+          this.summonZilverOniMinions(zilver.pos);
+        }
+      }
+    }
 
     for (const boss of this.bossEntities) {
       if (!boss.alive) continue;
@@ -1367,6 +1896,25 @@ export class GameEngine {
     const roll = Math.random();
     boss.attackAnimTimer = 0.55;
     const origin = new THREE.Vector3(boss.pos.x, 1.9 * cfg.scale * 0.65, boss.pos.z);
+
+    // Summoned Normal Oni minions attack with shadow orbs or quick dash
+    if (boss.isMinion) {
+      boss.attackTimer = 2.5;
+      if (roll < 0.6) {
+        this.spawnBossProjectile(
+          new THREE.Vector3(boss.pos.x, 1.4, boss.pos.z),
+          dirToPlayer,
+          13.5,
+          14,
+          '#a855f7'
+        );
+      } else {
+        boss.dashDir.copy(dirToPlayer);
+        boss.actionState = 'dash';
+        boss.actionTimer = 0.42;
+      }
+      return;
+    }
 
     if (cfg.id === 'normal_oni') {
       boss.attackTimer = 2.1;
@@ -1687,6 +2235,241 @@ export class GameEngine {
     }
   }
 
+  // --- ACT 2: NINJAGO CITY SIMULATION & DRAMATIC LLOYD/ARAS ENDING ---
+
+  private updateCityMode(dt: number, time: number): void {
+    this.cityWorld.update(dt, time);
+
+    // Update City Oni Raiders AI
+    for (const enemy of this.cityEnemies) {
+      if (!enemy.alive) continue;
+
+      const toPlayer = new THREE.Vector3(this.playerPos.x - enemy.pos.x, 0, this.playerPos.z - enemy.pos.z);
+      const dist = toPlayer.length();
+      const dir = dist > 0.01 ? toPlayer.clone().divideScalar(dist) : new THREE.Vector3(0, 0, 1);
+
+      if (enemy.hitFlash > 0) {
+        enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
+        for (const m of enemy.rig.hitFlashMaterials) {
+          m.emissive.set(enemy.hitFlash > 0 ? '#ffffff' : '#6d28d9');
+          m.emissiveIntensity = enemy.hitFlash > 0 ? 1.2 : 0.2;
+        }
+      }
+
+      enemy.yaw = Math.atan2(dir.x, dir.z);
+      if (dist > 3.6 && dist < 34) {
+        enemy.pos.x += dir.x * 5.8 * dt;
+        enemy.pos.z += dir.z * 5.8 * dt;
+      }
+
+      const walkPhase = time * 6.5;
+      enemy.rig.leftLeg.rotation.x = Math.sin(walkPhase) * 0.5;
+      enemy.rig.rightLeg.rotation.x = -Math.sin(walkPhase) * 0.5;
+      enemy.rig.rightArm.rotation.x = Math.sin(walkPhase) * 0.4 - 0.35;
+
+      enemy.attackTimer -= dt;
+      if (enemy.attackTimer <= 0 && dist < 24) {
+        enemy.attackTimer = 2.4 + Math.random() * 0.8;
+        this.spawnBossProjectile(
+          new THREE.Vector3(enemy.pos.x, 1.4, enemy.pos.z),
+          dir,
+          13.5,
+          14,
+          '#a855f7'
+        );
+      }
+
+      enemy.rig.root.position.copy(enemy.pos);
+      enemy.rig.root.rotation.y = enemy.yaw;
+    }
+
+    // Mission 2: Proximity rescue for trapped citizens (or attacking their cage also works!)
+    if (this.cityMissionIndex === 1) {
+      for (const tc of this.cityWorld.trappedCitizens) {
+        if (tc.rescued) continue;
+        const d = Math.hypot(this.playerPos.x - tc.pos.x, this.playerPos.z - tc.pos.z);
+        if (d < 3.4) {
+          this.rescueTrappedCitizen(tc.id);
+        }
+      }
+    }
+
+    // Mission 3: Collect glowing Elemental Scrolls
+    if (this.cityMissionIndex === 2) {
+      for (const sc of this.cityWorld.scrolls) {
+        if (sc.collected) continue;
+        const d = Math.hypot(this.playerPos.x - sc.pos.x, this.playerPos.z - sc.pos.z);
+        if (d < 3.2) {
+          sc.collected = true;
+          sc.root.visible = false;
+          this.particles.burst(sc.pos, '#facc15', '#38bdf8', 26, 9, 1.1, 4);
+          this.particles.spawnShockwave(new THREE.Vector3(sc.pos.x, 0.1, sc.pos.z), '#facc15', 0.6, 5.5, 0.45);
+          this.audio.playUpgrade();
+          this.cityMissionProgress += 1;
+          this.addCallout(`Element Parşömeni Alındı! (${this.cityMissionProgress}/4)`, '#facc15', true);
+          this.checkCityMissionComplete();
+        }
+      }
+    }
+  }
+
+  private beginCityEndingCutscene(): void {
+    this.clearCombatObjects();
+    this.clearEndingStage();
+    this.particles.clearAll();
+
+    this.mode = 'city_ending';
+    this.cityEndingStep = 'approaching';
+    this.cityEndingTimer = 0;
+    this.cityEndingFlashPlayed = false;
+
+    this.dojoWorld.group.visible = false;
+    this.arenaWorld.group.visible = false;
+    this.cityWorld.group.visible = true;
+    this.cityWorld.setMissionVisibility(-1);
+    this.applyCityAtmosphere();
+    this.audio.setTrack('boss');
+    this.audio.playBossIntro();
+
+    if (this.playerRig) this.playerRig.root.visible = false;
+
+    const group = new THREE.Group();
+    this.cityEndingGroup = group;
+
+    // Lloyd caught on the Ninjago City main avenue!
+    const lloydRig = createNinjaRig(CHARACTER_MAP.lloyd, 'normal');
+    lloydRig.root.position.set(1.2, 0, 0);
+    lloydRig.root.rotation.y = -Math.PI / 2;
+    group.add(lloydRig.root);
+    this.cityEndingLloyd = lloydRig;
+
+    // Aras poised to leap heroically from the side!
+    const arasRig = createNinjaRig(CHARACTER_MAP.aras, 'normal', { dragonForm: false });
+    arasRig.root.position.set(-0.6, 0, 9.5);
+    arasRig.root.rotation.y = Math.PI;
+    group.add(arasRig.root);
+    this.cityEndingAras = arasRig;
+
+    // Unstable high-speed energy vehicle hurtling straight toward Lloyd!
+    const vehicle = createEnergyVehicleRig();
+    vehicle.position.set(-34, 0, 0);
+    vehicle.rotation.y = Math.PI / 2;
+    group.add(vehicle);
+    this.cityEndingVehicle = vehicle;
+
+    this.scene.add(group);
+    this.pushHudState();
+  }
+
+  private updateCityEndingCutscene(dt: number, time: number): void {
+    this.cityWorld.update(dt * (this.cityEndingStep === 'slowmo_leap' ? 0.25 : 1), time);
+    this.cityEndingTimer += dt;
+
+    if (this.cityEndingStep === 'approaching') {
+      const t = Math.min(1, this.cityEndingTimer / 2.2);
+      // Vehicle rockets down avenue toward Lloyd
+      if (this.cityEndingVehicle) {
+        this.cityEndingVehicle.position.x = THREE.MathUtils.lerp(-34, -8.5, t);
+        if (Math.random() < 0.85) {
+          this.particles.spawn({
+            pos: new THREE.Vector3(this.cityEndingVehicle.position.x - 1.5, 2.3, (Math.random() - 0.5) * 1.6),
+            vel: new THREE.Vector3(-6, 3 + Math.random() * 4, (Math.random() - 0.5) * 3),
+            color: Math.random() > 0.4 ? '#f43f5e' : '#fb923c',
+            size: 1.15,
+            life: 0.45,
+          });
+        }
+      }
+      if (this.cityEndingLloyd) {
+        this.cityEndingLloyd.leftArm.rotation.x = -1.2;
+        this.cityEndingLloyd.rightArm.rotation.x = -1.2;
+      }
+
+      // Dramatic low-angle highway tracking camera
+      this.camera.position.lerp(new THREE.Vector3(-4, 3.2, 11.5), Math.min(1, dt * 4));
+      this.cameraTarget.lerp(new THREE.Vector3(-2, 1.8, 0), Math.min(1, dt * 5));
+      this.camera.lookAt(this.cameraTarget);
+
+      if (this.cityEndingTimer >= 2.2) {
+        this.cityEndingStep = 'slowmo_leap';
+        this.cityEndingTimer = 0;
+        this.audio.playDragonRoar();
+        this.pushHudState();
+      }
+    } else if (this.cityEndingStep === 'slowmo_leap') {
+      // DRAMATIC SLOW-MOTION: Aras leaps heroically right beside Lloyd as the vehicle nears impact!
+      const t = Math.min(1, this.cityEndingTimer / 2.4);
+      if (this.cityEndingVehicle) {
+        this.cityEndingVehicle.position.x = THREE.MathUtils.lerp(-8.5, -3.3, t);
+        if (Math.random() < 0.7) {
+          this.particles.spawn({
+            pos: new THREE.Vector3(this.cityEndingVehicle.position.x + 2.5, 1.5, (Math.random() - 0.5) * 1.4),
+            vel: new THREE.Vector3(-2, 2.5, (Math.random() - 0.5) * 2),
+            color: '#f43f5e',
+            size: 1.2,
+            life: 0.6,
+          });
+        }
+      }
+      if (this.cityEndingAras) {
+        // Heroic parabolic slow-motion dive right beside Lloyd!
+        this.cityEndingAras.root.position.set(
+          THREE.MathUtils.lerp(-0.6, -0.4, t),
+          Math.sin(t * Math.PI) * 3.4,
+          THREE.MathUtils.lerp(9.5, 0.25, t)
+        );
+        this.cityEndingAras.root.rotation.y = THREE.MathUtils.lerp(Math.PI, -Math.PI / 2, t);
+        this.cityEndingAras.rightArm.rotation.x = -1.45;
+        this.cityEndingAras.leftArm.rotation.x = -1.1;
+
+        if (Math.random() < 0.85) {
+          this.particles.spawn({
+            pos: this.cityEndingAras.root.position.clone().add(new THREE.Vector3(0, 1.2, 0)),
+            vel: new THREE.Vector3((Math.random() - 0.5) * 2, 1.5, 2),
+            color: Math.random() > 0.4 ? '#10b981' : '#2dd4bf',
+            size: 1.1,
+            life: 0.65,
+            gravity: 0,
+          });
+        }
+      }
+
+      // Dramatic sweeping close-up around Lloyd & Aras!
+      const camAngle = THREE.MathUtils.lerp(0.35, -0.25, t);
+      this.camera.position.lerp(
+        new THREE.Vector3(Math.sin(camAngle) * 7.5 + 1.0, 2.4, Math.cos(camAngle) * 7.5),
+        Math.min(1, dt * 4)
+      );
+      this.cameraTarget.lerp(new THREE.Vector3(-0.2, 1.6, 0), Math.min(1, dt * 6));
+      this.camera.lookAt(this.cameraTarget);
+
+      if (this.cityEndingTimer >= 2.4) {
+        this.cityEndingStep = 'flash';
+        this.cityEndingTimer = 0;
+        if (!this.cityEndingFlashPlayed) {
+          this.cityEndingFlashPlayed = true;
+          this.audio.playWuChime();
+          this.particles.spawnShockwave(new THREE.Vector3(-0.5, 0.2, 0), '#10b981', 1.0, 24, 0.9);
+          this.particles.burst(new THREE.Vector3(-0.5, 2.0, 0), '#ffffff', '#10b981', 70, 16, 1.6, 8, 1.2);
+          this.cameraShake = 0.85;
+        }
+        this.pushHudState();
+      }
+    } else if (this.cityEndingStep === 'flash') {
+      if (this.cityEndingTimer >= 1.15) {
+        this.cityEndingStep = 'credits';
+        this.audio.setTrack('victory');
+        this.pushHudState();
+      }
+    } else {
+      // 'credits' — serene slow sky orbit over Ninjago City
+      const ang = time * 0.15;
+      this.camera.position.lerp(new THREE.Vector3(Math.sin(ang) * 24, 15, Math.cos(ang) * 24), Math.min(1, dt * 2));
+      this.cameraTarget.lerp(new THREE.Vector3(0, 6, -6), Math.min(1, dt * 2));
+      this.camera.lookAt(this.cameraTarget);
+    }
+  }
+
   // --- MAIN LOOP & SIMULATION ---
 
   private loop = (now: number): void => {
@@ -1721,6 +2504,8 @@ export class GameEngine {
       this.animatePlayerIdle(dt, time);
     } else if (this.mode === 'ending') {
       this.updateEndingCutscene(dt, time);
+    } else if (this.mode === 'city_ending') {
+      this.updateCityEndingCutscene(dt, time);
     } else if (this.mode === 'boss_intro') {
       this.arenaWorld.update(dt, time);
       this.bossIntroTimer -= dt;
@@ -1741,20 +2526,22 @@ export class GameEngine {
         this.mode = 'boss';
         this.pushHudState();
       }
-    } else if (this.mode === 'dojo' || this.mode === 'boss') {
+    } else if (this.mode === 'dojo' || this.mode === 'boss' || this.mode === 'city') {
       this.stats.elapsedSeconds += dt;
       if (this.mode === 'dojo') {
         this.dojoWorld.update(dt, time, true);
         this.updateDojoTotem(dt);
-      } else {
+      } else if (this.mode === 'boss') {
         this.arenaWorld.update(dt, time);
         this.updateBosses(dt, time);
+      } else if (this.mode === 'city') {
+        this.updateCityMode(dt, time);
       }
 
       this.updatePlayer(dt, time);
       this.updateProjectiles(dt);
       this.updateMeteors(dt);
-      this.updateDragonSummon(dt, time);
+      this.updatePlayerRisingDragon(dt, time);
       this.updateGameplayCamera(dt);
     } else {
       // boss_victory / defeat
@@ -1822,6 +2609,12 @@ export class GameEngine {
     for (const sw of this.playerRig.spinWeapons) {
       sw.rotation.z += dt * 7;
     }
+    if (this.playerRig.dragonWings.length > 0) {
+      this.playerRig.dragonWings.forEach((w, idx) => {
+        const side = idx === 0 ? -1 : 1;
+        w.rotation.y = side * Math.sin(time * 4.5) * 0.28;
+      });
+    }
   }
 
   private updateDojoTotem(dt: number): void {
@@ -1884,6 +2677,35 @@ export class GameEngine {
       }
     }
 
+    // Dragon Form & Usta Wu Spirit Form Energy Meter
+    if (this.dragonFormActive || this.spiritFormActive) {
+      const drain = this.spiritFormActive ? 7.2 : 5.8;
+      this.specialFormEnergy = Math.max(0, this.specialFormEnergy - drain * dt);
+      if (this.specialFormEnergy <= 0) {
+        const wasSpirit = this.spiritFormActive;
+        this.dragonFormActive = false;
+        this.spiritFormActive = false;
+        this.rebuildPlayerRig();
+        this.addCallout(wasSpirit ? 'Ruh Formu Sona Erdi' : 'Ejderha Formu Sona Erdi', '#cbd5e1');
+      } else if (Math.random() < 0.55) {
+        const colors = this.getActiveColors();
+        this.particles.spawn({
+          pos: new THREE.Vector3(
+            this.playerPos.x + (Math.random() - 0.5) * 1.1,
+            this.playerPos.y + 0.5 + Math.random() * 1.4,
+            this.playerPos.z + (Math.random() - 0.5) * 1.1
+          ),
+          vel: new THREE.Vector3(0, 2.2, 0),
+          color: this.spiritFormActive ? '#fef08a' : colors.aura,
+          size: 0.65,
+          life: 0.45,
+          gravity: 0,
+        });
+      }
+    } else if (this.getActiveCharacter().hasDragonForm || this.getActiveCharacter().hasSpiritForm) {
+      this.specialFormEnergy = Math.min(100, this.specialFormEnergy + 14 * dt);
+    }
+
     // Movement Input (Keyboard + Mobile Virtual Joystick)
     let moveX = this.joyInput.x;
     let moveZ = this.joyInput.y;
@@ -1913,9 +2735,20 @@ export class GameEngine {
       this.playerYaw += diff * Math.min(1, dt * 14);
     }
 
-    // Gravity & Jump
-    if (!this.playerGrounded || this.playerVel.y > 0) {
-      this.playerVel.y -= 32 * dt;
+    // Gravity, Jump & Dragon Form Hover / Flight
+    if (this.risingDragonTimer > 0) {
+      // Smooth soaring altitude while physically transformed into the 3D Elemental Dragon!
+      this.playerPos.y = THREE.MathUtils.lerp(this.playerPos.y, 2.5 + Math.sin(time * 5.5) * 0.45, dt * 8);
+      this.playerVel.y = 0;
+      this.playerGrounded = false;
+    } else if (this.dragonFormActive && this.keys.has('Space')) {
+      // Holding Space in Dragon Form lets the ninja hover & ascend smoothly!
+      this.playerVel.y = Math.min(8.0, this.playerVel.y + 22 * dt);
+      this.playerPos.y = Math.min(6.8, this.playerPos.y + this.playerVel.y * dt);
+      this.playerGrounded = false;
+    } else if (!this.playerGrounded || this.playerVel.y > 0) {
+      const grav = this.dragonFormActive ? 13.5 : 32; // Smooth gliding descent in Dragon Form!
+      this.playerVel.y -= grav * dt;
       this.playerPos.y += this.playerVel.y * dt;
       if (this.playerPos.y <= 0) {
         this.playerPos.y = 0;
@@ -1924,9 +2757,14 @@ export class GameEngine {
       }
     }
 
-    // Keep inside Dojo or Arena bounds
-    const maxRadius = this.mode === 'dojo' ? 18.2 : 22.4;
-    this.clampToArena(this.playerPos, maxRadius);
+    // Keep inside Dojo, Arena, or Ninjago City bounds
+    if (this.mode === 'city') {
+      this.playerPos.x = THREE.MathUtils.clamp(this.playerPos.x, -30, 30);
+      this.playerPos.z = THREE.MathUtils.clamp(this.playerPos.z, -29, 29);
+    } else {
+      const maxRadius = this.mode === 'dojo' ? 18.2 : 22.4;
+      this.clampToArena(this.playerPos, maxRadius);
+    }
 
     // Active SPINJITZU TORNADO!
     const colors = this.getActiveColors();
@@ -1965,8 +2803,10 @@ export class GameEngine {
         const spinDmg = Math.round(this.computeElementDamage() * 0.78);
         if (this.mode === 'dojo') {
           this.hitDojoTargetsInArea(this.playerPos, 3.6, spinDmg, true);
-        } else {
+        } else if (this.mode === 'boss') {
           this.hitBossesInArea(this.playerPos, 3.8, spinDmg, false);
+        } else if (this.mode === 'city') {
+          this.hitCityEnemiesInArea(this.playerPos, 3.8, spinDmg, false);
         }
       }
     } else if (this.playerRig) {
@@ -1984,6 +2824,15 @@ export class GameEngine {
       }
       for (const sw of this.playerRig.spinWeapons) {
         sw.rotation.z += dt * 10;
+      }
+      // Flap Dragon Form wings!
+      if (this.playerRig.dragonWings.length > 0) {
+        const flapSpeed = this.playerGrounded ? 6.5 : 14.5;
+        const flapAmp = this.playerGrounded ? 0.22 : 0.55;
+        this.playerRig.dragonWings.forEach((w, idx) => {
+          const side = idx === 0 ? -1 : 1;
+          w.rotation.y = side * Math.sin(time * flapSpeed) * flapAmp;
+        });
       }
 
       // Running limb swing vs melee swing
@@ -2057,11 +2906,32 @@ export class GameEngine {
           for (const b of this.bossEntities) {
             if (!b.alive) continue;
             const d = Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z);
-            if (d < p.radius + BOSSES[this.currentBossIndex].scale * 0.9) {
+            if (d < p.radius + (b.isMinion ? 1.0 : BOSSES[this.currentBossIndex].scale * 0.9)) {
               this.damageBoss(b, p.damage, p.deflected);
               this.particles.burst(p.pos, p.color, p.secondaryColor, 18, 8, 1.0, 3);
               remove = true;
               break;
+            }
+          }
+        } else if (this.mode === 'city') {
+          for (const e of this.cityEnemies) {
+            if (!e.alive) continue;
+            const d = Math.hypot(e.pos.x - p.pos.x, e.pos.z - p.pos.z);
+            if (d < p.radius + 1.15) {
+              this.damageCityEnemy(e, p.damage, p.deflected);
+              this.particles.burst(p.pos, p.color, p.secondaryColor, 16, 8, 1.0, 3);
+              remove = true;
+              break;
+            }
+          }
+          if (!remove && this.cityMissionIndex === 1) {
+            for (const tc of this.cityWorld.trappedCitizens) {
+              if (tc.rescued) continue;
+              if (Math.hypot(tc.pos.x - p.pos.x, tc.pos.z - p.pos.z) < 2.2) {
+                this.rescueTrappedCitizen(tc.id);
+                remove = true;
+                break;
+              }
             }
           }
         } else if (this.mode === 'dojo') {
@@ -2143,6 +3013,15 @@ export class GameEngine {
           best = b.pos;
         }
       }
+    } else if (this.mode === 'city') {
+      for (const e of this.cityEnemies) {
+        if (!e.alive) continue;
+        const d = e.pos.distanceTo(fromPos);
+        if (d < bestDist) {
+          bestDist = d;
+          best = e.pos;
+        }
+      }
     } else if (this.mode === 'dojo') {
       for (const t of this.dojoWorld.targets) {
         if (!t.active) continue;
@@ -2184,83 +3063,54 @@ export class GameEngine {
     }
   }
 
-  private updateDragonSummon(dt: number, time: number): void {
-    if (!this.activeDragon) return;
-    const dr = this.activeDragon;
-    dr.age += dt;
-    const t = Math.min(1, dr.age / dr.duration);
+  private updatePlayerRisingDragon(dt: number, time: number): void {
+    if (this.risingDragonTimer <= 0 || !this.playerDragonRig) return;
 
-    // Dramatic Rising-then-Diving parabolic dragon arc!
-    const arcX = THREE.MathUtils.lerp(dr.startPos.x, dr.targetPos.x, t);
-    const arcZ = THREE.MathUtils.lerp(dr.startPos.z, dr.targetPos.z, t);
-    const arcY = Math.sin(t * Math.PI) * 10.5 + 1.2;
+    this.risingDragonTimer -= dt;
+    this.risingDragonTickTimer -= dt;
 
-    const prevPos = dr.rig.root.position.clone();
-    dr.rig.root.position.set(
-      arcX + Math.sin(t * Math.PI * 3) * 1.4,
-      arcY,
-      arcZ
-    );
+    // Position the player's physical 3D Elemental Dragon right at the player's coordinates!
+    this.playerDragonRig.root.position.set(this.playerPos.x, this.playerPos.y, this.playerPos.z);
+    this.playerDragonRig.root.rotation.y = this.playerYaw;
 
-    if (dr.age > 0.03) {
-      const lookDir = dr.rig.root.position.clone().sub(prevPos);
-      if (lookDir.lengthSq() > 0.0001) {
-        dr.rig.root.lookAt(dr.rig.root.position.clone().add(lookDir));
-      }
-    }
-
-    // Undulate serpentine Eastern Dragon body segments & flap energy wings!
-    dr.rig.segments.forEach((seg, idx) => {
-      seg.position.x = Math.sin(time * 12 - idx * 0.65) * 0.42;
-      seg.position.y = Math.cos(time * 10 - idx * 0.55) * 0.28;
+    // Undulate serpentine dragon body segments & flap glowing wings!
+    this.playerDragonRig.segments.forEach((seg, idx) => {
+      seg.position.x = Math.sin(time * 13 - idx * 0.65) * 0.45;
+      seg.position.y = Math.cos(time * 11 - idx * 0.55) * 0.25;
     });
-    dr.rig.wings.forEach((w, idx) => {
+    this.playerDragonRig.wings.forEach((w, idx) => {
       const side = idx % 2 === 0 ? -1 : 1;
-      w.rotation.z = side * Math.sin(time * 14) * 0.45;
+      w.rotation.z = side * Math.sin(time * 15) * 0.5;
     });
 
-    // Radiant elemental dragon trail particles
-    this.particles.spawn({
-      pos: dr.rig.root.position,
-      vel: new THREE.Vector3((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4),
-      color: Math.random() > 0.5 ? dr.primaryColor : dr.secondaryColor,
-      size: 1.35,
-      endSize: 0.1,
-      life: 0.55,
-      gravity: 0,
-    });
+    // Radiant dragon aura trail
+    if (Math.random() < 0.85) {
+      this.particles.spawn({
+        pos: new THREE.Vector3(this.playerPos.x, this.playerPos.y, this.playerPos.z),
+        vel: new THREE.Vector3((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 4),
+        color: Math.random() > 0.5 ? this.risingDragonPrimary : this.risingDragonSecondary,
+        size: 1.35,
+        endSize: 0.1,
+        life: 0.5,
+        gravity: 0,
+      });
+    }
 
-    // Massive impact strike at apex-dive (~72% through flight)
-    if (!dr.hasStruck && t >= 0.72) {
-      dr.hasStruck = true;
-      this.particles.spawnShockwave(dr.targetPos, dr.primaryColor, 1.2, 13.5, 0.75);
-      this.particles.spawnShockwave(dr.targetPos, dr.secondaryColor, 0.8, 9.5, 0.55);
-      this.particles.burst(
-        new THREE.Vector3(dr.targetPos.x, 1.8, dr.targetPos.z),
-        dr.primaryColor,
-        dr.secondaryColor,
-        52,
-        14,
-        1.5,
-        7,
-        0.85
-      );
-      this.cameraShake = 0.65;
-      this.audio.playHit(true);
-
+    // Continuous massive AoE dragon collision & sweep damage while flying through enemies!
+    if (this.risingDragonTickTimer <= 0) {
+      this.risingDragonTickTimer = 0.28;
+      const tickDmg = Math.round(this.computeElementDamage() * 1.45 + this.computeMeleeDamage() * 0.7);
       if (this.mode === 'boss') {
-        this.hitBossesInArea(dr.targetPos, 11.5, dr.damage, true);
+        this.hitBossesInArea(this.playerPos, 5.4, tickDmg, true);
+      } else if (this.mode === 'city') {
+        this.hitCityEnemiesInArea(this.playerPos, 5.4, tickDmg, true);
       } else if (this.mode === 'dojo') {
-        this.hitDojoTargetsInArea(dr.targetPos, 11.5, dr.damage, true);
-        this.upgrades.chiPoints += 25;
-        this.addCallout('Yükselen Ejderha Vuruşu! +25 Chi!', '#facc15', true);
+        this.hitDojoTargetsInArea(this.playerPos, 5.4, tickDmg, true);
       }
     }
 
-    if (t >= 1) {
-      this.scene.remove(dr.rig.root);
-      this.activeDragon = null;
-      this.pushHudState();
+    if (this.risingDragonTimer <= 0) {
+      this.endRisingDragonTransform();
     }
   }
 
@@ -2301,25 +3151,44 @@ export class GameEngine {
 
   private pushHudState(): void {
     const bossCfg = BOSSES[this.currentBossIndex];
-    const bossHp = this.bossEntities.reduce((s, b) => s + b.hp, 0);
-    const bossMaxHp = Math.max(1, this.bossEntities.reduce((s, b) => s + b.maxHp, 0));
+    const mainBosses = this.bossEntities.filter((b) => !b.isMinion);
+    const bossHp = mainBosses.reduce((s, b) => s + b.hp, 0);
+    const bossMaxHp = Math.max(1, mainBosses.reduce((s, b) => s + b.maxHp, 0));
     const bossSubUnits: BossUnitHud[] =
       this.bossEntities.length > 1
-        ? this.bossEntities.map((b) => ({ name: b.name, hp: b.hp, maxHp: b.maxHp }))
+        ? this.bossEntities
+            .filter((b) => b.alive || !b.isMinion)
+            .slice(0, 4)
+            .map((b) => ({ name: b.name, hp: b.hp, maxHp: b.maxHp }))
         : [];
+
+    const mDef = CITY_MISSION_DEFS[Math.min(this.cityMissionIndex, CITY_MISSION_DEFS.length - 1)];
+    const cityMission: CityMissionHud = {
+      index: this.cityMissionIndex,
+      total: CITY_MISSION_DEFS.length,
+      title: mDef.title,
+      objective: mDef.objective,
+      progress: this.cityMissionProgress,
+      target: mDef.target,
+      completedAll: this.stats.cityMissionsCompleted >= CITY_MISSION_DEFS.length,
+    };
 
     this.onHudUpdate({
       mode: this.mode,
       selectedCharacterId: this.selectedCharacterId,
       lloydForm: this.lloydForm,
       lloydTransformEnergy: this.lloydTransformEnergy,
+      dragonFormActive: this.dragonFormActive,
+      spiritFormActive: this.spiritFormActive,
+      specialFormEnergy: this.specialFormEnergy,
       playerHp: Math.ceil(this.playerHp),
       playerMaxHp: this.playerMaxHp,
       elementalEnergy: this.elementalEnergy,
       dragonCharge: this.dragonCharge,
       comboCount: this.comboCount,
       spinjitzuActive: this.spinjitzuTimer > 0,
-      dragonActive: this.activeDragon !== null,
+      dragonActive: this.risingDragonTimer > 0,
+      dragonTimeLeft: Math.max(0, this.risingDragonTimer),
       cooldowns: { ...this.cooldowns },
       upgrades: { ...this.upgrades },
       currentBossIndex: this.currentBossIndex,
@@ -2332,6 +3201,8 @@ export class GameEngine {
       bossSubUnits,
       bossTelegraphWarning: this.bossTelegraphWarning,
       endingStep: this.endingStep,
+      cityMission,
+      cityEndingStep: this.cityEndingStep,
       stats: { ...this.stats },
       muted: this.audio.isMuted(),
       callouts: this.callouts.map(({ id, text, color, isBig }) => ({ id, text, color, isBig })),
@@ -2361,11 +3232,13 @@ export class GameEngine {
         this.selectCharacter(CHARACTERS[(idx + 1) % CHARACTERS.length].id);
       } else if (e.code === 'KeyQ' || e.code === 'KeyT') {
         this.cycleLloydForm();
+      } else if (e.code === 'KeyF') {
+        this.toggleSpecialForm();
       }
       return;
     }
 
-    if (this.mode === 'dojo' || this.mode === 'boss') {
+    if (this.isPlayableMode()) {
       if (e.code === 'Space') {
         e.preventDefault();
         this.triggerJumpOrDash();
@@ -2379,6 +3252,8 @@ export class GameEngine {
         this.triggerRisingDragon();
       } else if (e.code === 'KeyQ' || e.code === 'KeyT' || e.code === 'Digit5') {
         this.cycleLloydForm();
+      } else if (e.code === 'KeyF') {
+        this.toggleSpecialForm();
       } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
         if (this.cooldowns.dash <= 0) this.performDashBurst();
       }
@@ -2396,7 +3271,7 @@ export class GameEngine {
       this.lastPointerX = e.clientX;
       return;
     }
-    if (this.mode === 'dojo' || this.mode === 'boss') {
+    if (this.isPlayableMode()) {
       if (e.button === 0) {
         this.triggerMelee();
       } else if (e.button === 2) {
