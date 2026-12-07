@@ -40,6 +40,9 @@ interface GameHUDProps {
   onSelectLloydForm: (form: LloydFormId) => void;
   onToggleSpecialForm: () => void;
   onSwitchCityCharacter: (id: CharacterId) => void;
+  onToggleMountRiyu: () => void;
+  onEnterCity: () => void;
+  onEnterTemple: () => void;
   onJoystick: (x: number, y: number) => void;
   onMelee: () => void;
   onElementBall: () => void;
@@ -63,6 +66,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onSelectLloydForm,
   onToggleSpecialForm,
   onSwitchCityCharacter,
+  onToggleMountRiyu,
+  onEnterCity,
+  onEnterTemple,
   onJoystick,
   onMelee,
   onElementBall,
@@ -125,6 +131,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     ? 'Dojo Eğitimi'
                     : hud.mode === 'city'
                     ? 'Ninjago Şehri — 2. Perde'
+                    : hud.mode === 'temple' || hud.mode === 'temple_victory'
+                    ? 'Oni Tapınağı — 3. Perde'
                     : `Boss Savaşı ${hud.currentBossIndex + 1}/6`}
                 </div>
               </div>
@@ -274,6 +282,54 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         )}
 
+        {hud.mode === 'temple' && (
+          <div className="hidden md:flex flex-col items-center gap-1.5 flex-1 max-w-xl mx-auto">
+            {hud.templeProgress.morroActive ? (
+              <div className="ninjago-panel rounded-2xl px-5 py-2.5 w-full border-emerald-400/60">
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <div className="flex items-center gap-2">
+                    <Wind className="w-4 h-4 text-emerald-400" />
+                    <span className="font-epic font-black text-base text-emerald-200">
+                      Morro — Rüzgarın Ustası
+                    </span>
+                  </div>
+                  <span className="text-xs font-extrabold text-amber-200">
+                    {hud.templeProgress.morroHp} / {hud.templeProgress.morroMaxHp}
+                  </span>
+                </div>
+                <div className="h-3.5 bg-slate-900 rounded-full overflow-hidden border border-emerald-400/40 p-0.5">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-emerald-600 via-teal-400 to-lime-300 transition-all duration-150"
+                    style={{
+                      width: `${Math.max(
+                        0,
+                        (hud.templeProgress.morroHp / Math.max(1, hud.templeProgress.morroMaxHp)) * 100
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="ninjago-panel rounded-2xl px-5 py-2 border-purple-400/50 flex items-center gap-2.5">
+                <Skull className="w-5 h-5 text-purple-400" />
+                <div>
+                  <div className="font-epic text-sm font-black text-purple-200 tracking-wider">
+                    KARANLIK ONİ TAPINAĞI
+                  </div>
+                  <div className="text-[10px] text-amber-300 font-bold">
+                    {hud.templeProgress.stageName} • Elit Oni: {hud.templeProgress.eliteOnisRemaining}
+                  </div>
+                </div>
+              </div>
+            )}
+            {hud.bossTelegraphWarning && (
+              <div className="px-4 py-1.5 rounded-full bg-emerald-700/90 border border-amber-300 text-white font-extrabold text-xs tracking-wide shadow-lg animate-pulse">
+                ⚠ {hud.bossTelegraphWarning}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* TOP-RIGHT: CHI & QUICK ACTION BUTTONS */}
         <div className="pointer-events-auto flex flex-col items-end gap-2">
           <div className="flex items-center gap-1.5 flex-wrap justify-end">
@@ -282,7 +338,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               Chi: {hud.upgrades.chiPoints}
             </div>
 
-            {hud.mode === 'city' && (
+            {(hud.mode === 'city' || hud.mode === 'temple') && (
               <button
                 onClick={() => setCityRosterOpen((v) => !v)}
                 className="ninjago-panel rounded-xl px-3 py-2 text-xs font-extrabold text-sky-300 hover:bg-slate-800/90 border-sky-400/60 transition cursor-pointer flex items-center gap-1.5"
@@ -435,6 +491,26 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               İpucu: Parlayan ışık sütunlarını takip et! Sağ üstten istediğin 12 ninjaya anında geçebilirsin.
             </div>
           </div>
+        ) : hud.mode === 'temple' ? (
+          <div className="pointer-events-auto ninjago-panel rounded-2xl p-3.5 w-60 sm:w-72 space-y-2 self-start mt-1 border-purple-400/50">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-black text-purple-300 uppercase tracking-wider flex items-center gap-1.5">
+                <Skull className="w-4 h-4 text-rose-400" /> Tapınak Görevi
+              </span>
+              <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-purple-500/30 text-purple-200">
+                KN {hud.templeProgress.checkpointIndex + 1}/3
+              </span>
+            </div>
+            <div className="font-extrabold text-sm text-white">{hud.templeProgress.stageName}</div>
+            <p className="text-[11px] text-slate-300 leading-snug">
+              {hud.templeProgress.morroActive
+                ? 'Rüzgar Ustası Morro’yu yen ve kafesteki genç ejderha Riyu’yu kurtar!'
+                : 'Hareketli obsidyen taşları, lazer tuzaklarını ve çöken köprüleri aşarak İç Sunağa ulaş!'}
+            </p>
+            <div className="text-[11px] font-bold text-amber-300">
+              Kalan Elit Oni Muhafızı: {hud.templeProgress.eliteOnisRemaining}
+            </div>
+          </div>
         ) : (
           <div />
         )}
@@ -456,8 +532,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
         {/* RIGHT PANEL: SPECIAL FORMS (DRAGON FORM / SPIRIT FORM / LLOYD 4 FORMS) & CITY QUICK-SWITCH */}
         <div className="pointer-events-auto flex flex-col items-end gap-2 self-start mt-1">
-          {/* City 12-Ninja Quick-Switch Drawer */}
-          {hud.mode === 'city' && cityRosterOpen && (
+          {/* City & Temple 12-Ninja Quick-Switch Drawer */}
+          {(hud.mode === 'city' || hud.mode === 'temple') && cityRosterOpen && (
             <div className="ninjago-panel rounded-2xl p-2.5 w-60 sm:w-68 border-sky-400/55 animate-slide-up">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-[11px] font-black text-sky-300 uppercase">Hızlı Ninja Değiştir</span>
@@ -493,8 +569,31 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </div>
           )}
 
+          {/* WYLDFYRE EXCLUSIVE BUTTON: "Riyu'nun Üstüne Bin" (ONLY visible for Wyldfyre after Riyu is rescued!) */}
+          {hud.riyuRescued &&
+            hud.selectedCharacterId === 'wyldfyre' &&
+            (hud.mode === 'dojo' || hud.mode === 'city' || hud.mode === 'temple' || hud.mode === 'boss') && (
+              <div className="ninjago-panel rounded-2xl p-2.5 w-48 sm:w-54 border-sky-400/75 shadow-lg shadow-sky-500/20">
+                <div className="text-[10px] font-black text-sky-300 mb-1 flex items-center justify-between">
+                  <span>WYLDFYRE &amp; RİYU (G)</span>
+                  <span>{hud.ridingRiyu ? 'UÇUŞ AKTİF' : 'HAZIR'}</span>
+                </div>
+                <button
+                  onClick={onToggleMountRiyu}
+                  className={`w-full py-2 px-3 rounded-xl font-black text-xs transition cursor-pointer flex items-center justify-center gap-1.5 border ${
+                    hud.ridingRiyu
+                      ? 'bg-gradient-to-r from-amber-300 to-orange-400 text-slate-950 border-white shadow-md'
+                      : 'bg-gradient-to-r from-sky-400 to-blue-600 text-white border-sky-200 hover:brightness-110'
+                  }`}
+                >
+                  <Sparkles className="w-4 h-4" />
+                  {hud.ridingRiyu ? "Riyu'dan İn" : "Riyu'nun Üstüne Bin"}
+                </button>
+              </div>
+            )}
+
           {/* Dragon Form (8 Ninjas) / Spirit Form (Usta Wu) Panel */}
-          {hasSpecialForm && (hud.mode === 'dojo' || hud.mode === 'boss' || hud.mode === 'city') && (
+          {hasSpecialForm && (hud.mode === 'dojo' || hud.mode === 'boss' || hud.mode === 'city' || hud.mode === 'temple') && (
             <div className="ninjago-panel rounded-2xl p-2.5 w-48 sm:w-54 space-y-1.5 border-amber-400/55">
               <div className="flex items-center justify-between text-[10px] font-black text-amber-300">
                 <span>{activeChar.hasSpiritForm ? 'RUH FORMU (F)' : 'EJDERHA FORMU (F)'}</span>
@@ -531,7 +630,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           )}
 
           {/* Lloyd Special 4-Form Panel */}
-          {activeChar.isLloyd && (hud.mode === 'dojo' || hud.mode === 'boss' || hud.mode === 'city') && (
+          {activeChar.isLloyd && (hud.mode === 'dojo' || hud.mode === 'boss' || hud.mode === 'city' || hud.mode === 'temple') && (
             <div className="ninjago-panel rounded-2xl p-2.5 w-48 sm:w-54 space-y-1.5 border-emerald-400/45">
               <div className="flex items-center justify-between text-[10px] font-black text-emerald-300">
                 <span>LLOYD FORMLARI (Q)</span>
@@ -569,7 +668,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       </div>
 
       {/* DESKTOP BOTTOM ACTION BAR (Center) + DEDICATED LARGE ERGONOMIC WEAPON COMBO BUTTON (Bottom-Right) */}
-      {(hud.mode === 'dojo' || hud.mode === 'boss' || hud.mode === 'city') && !showTouchControls && (
+      {(hud.mode === 'dojo' || hud.mode === 'boss' || hud.mode === 'city' || hud.mode === 'temple') && !showTouchControls && (
         <div className="relative flex items-end justify-center w-full pb-1">
           {/* Secondary Skills Centered Cleanly */}
           <div className="pointer-events-auto ninjago-panel rounded-2xl px-3 py-2 flex items-center gap-2 sm:gap-2.5">
@@ -601,7 +700,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             />
             <AbilityButton
               hotkey="Boşluk"
-              label={hud.dragonFormActive ? 'Uç / Atıl' : 'Zıpla / Atıl'}
+              label={hud.ridingRiyu || hud.dragonFormActive ? 'Uç / Atıl' : 'Zıpla / Atıl'}
               icon={<Shield className="w-4 h-4" />}
               color="#c084fc"
               ready={true}
@@ -622,7 +721,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       )}
 
       {/* MOBILE / TABLET ON-SCREEN TOUCH CONTROLS */}
-      {(hud.mode === 'dojo' || hud.mode === 'boss' || hud.mode === 'city') && showTouchControls && (
+      {(hud.mode === 'dojo' || hud.mode === 'boss' || hud.mode === 'city' || hud.mode === 'temple') && showTouchControls && (
         <MobileControls
           hud={hud}
           onJoystick={onJoystick}
@@ -632,7 +731,53 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           onRisingDragon={onRisingDragon}
           onJump={onJump}
           onToggleSpecialForm={onToggleSpecialForm}
+          onToggleMountRiyu={onToggleMountRiyu}
         />
+      )}
+
+      {/* TEMPLE VICTORY: MORRO DEFEATED & RIYU RESCUED! */}
+      {hud.mode === 'temple_victory' && (
+        <div className="fixed inset-0 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4 pointer-events-auto z-40">
+          <div className="ninjago-panel rounded-3xl p-6 sm:p-8 max-w-lg w-full text-center space-y-4 border-sky-400/75 animate-slide-up">
+            <div className="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-sky-400 to-amber-400 flex items-center justify-center shadow-lg">
+              <Sparkles className="w-9 h-9 text-slate-950" />
+            </div>
+            <div>
+              <div className="text-xs font-extrabold tracking-[0.25em] text-sky-300 uppercase">
+                BÖLÜM 3 TAMAMLANDI!
+              </div>
+              <h2 className="font-epic text-2xl sm:text-3xl font-black text-amber-300 mt-1">
+                Morro Yenildi &amp; Riyu Kurtarıldı!
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-200 mt-2 leading-relaxed">
+                Enerji kafesi parçalandı ve genç ejderha <span className="font-bold text-sky-300">Riyu</span> artık
+                kalıcı yoldaşın! Özel İpucu: <span className="font-bold text-orange-300">Wyldfyre</span> karakterini
+                seçtiğinde <span className="font-bold text-sky-300">“Riyu’nun Üstüne Bin”</span> butonuyla gökyüzünde
+                özgürce uçabilirsin!
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2">
+              <button
+                onClick={onEnterTemple}
+                className="py-2.5 px-3 rounded-xl font-bold text-xs bg-purple-900/70 hover:bg-purple-800 border border-purple-400/50 text-purple-100 transition cursor-pointer"
+              >
+                Tapınakta Gez
+              </button>
+              <button
+                onClick={onEnterCity}
+                className="py-2.5 px-3 rounded-xl font-black text-xs text-slate-950 bg-gradient-to-r from-sky-300 to-emerald-300 hover:brightness-110 transition cursor-pointer"
+              >
+                Ninjago Şehri
+              </button>
+              <button
+                onClick={onStartDojo}
+                className="py-2.5 px-3 rounded-xl font-bold text-xs bg-slate-800 hover:bg-slate-700 border border-amber-400/40 text-amber-200 transition cursor-pointer"
+              >
+                Dojo’ya Dön
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* DRAMATIC BOSS INTRO BANNER */}

@@ -12,6 +12,7 @@ interface MobileControlsProps {
   onRisingDragon: () => void;
   onJump: () => void;
   onToggleSpecialForm: () => void;
+  onToggleMountRiyu: () => void;
 }
 
 export const MobileControls: React.FC<MobileControlsProps> = ({
@@ -23,6 +24,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   onRisingDragon,
   onJump,
   onToggleSpecialForm,
+  onToggleMountRiyu,
 }) => {
   const baseRef = useRef<HTMLDivElement | null>(null);
   const pointerIdRef = useRef<number | null>(null);
@@ -170,6 +172,24 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
 
         {/* Dedicated Large Ergonomic Primary Weapon Combo + Jump Stack on Far Right */}
         <div className="flex flex-col items-center gap-2.5">
+          {hud.riyuRescued && hud.selectedCharacterId === 'wyldfyre' && (
+            <button
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onToggleMountRiyu();
+              }}
+              className={`px-2.5 py-2 rounded-2xl flex flex-col items-center justify-center border-2 transition active:scale-90 ${
+                hud.ridingRiyu
+                  ? 'bg-sky-300 border-white text-slate-950 shadow-lg'
+                  : 'bg-sky-900/90 border-sky-400 text-sky-200'
+              }`}
+            >
+              <Sparkles className="w-4 h-4" />
+              <span className="text-[8px] font-black mt-0.5">
+                {hud.ridingRiyu ? "RİYU'DAN İN" : "RİYU'YA BİN"}
+              </span>
+            </button>
+          )}
           {hasSpecial && (
             <button
               onPointerDown={(e) => {

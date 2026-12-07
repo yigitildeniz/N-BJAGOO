@@ -941,6 +941,12 @@ export function createBossRig(bossId: BossId, variantIndex = 0): BossRig {
     secondaryHex = '#be123c';
     accentHex = '#e11d48';
     eyeHex = '#fb7185';
+  } else if (bossId === 'morro') {
+    scale = 1.38;
+    primaryHex = '#064e3b';
+    secondaryHex = '#10b981';
+    accentHex = '#34d399';
+    eyeHex = '#6ee7b7';
   }
 
   const primaryMat = trackMat(matStandard(primaryHex, { roughness: 0.4, metalness: 0.35 }));
@@ -1154,6 +1160,38 @@ export function createBossRig(bossId: BossId, variantIndex = 0): BossRig {
     const zilverHalo = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.08, 6, 20), matGlow('#e11d48', 2.0));
     zilverHalo.position.set(0, 1.65, -0.45);
     bodyGroup.add(zilverHalo);
+  } else if (bossId === 'morro') {
+    // Morro's Cursed Ghost Sword & Wind Dagger
+    const makeGhostBlade = (len = 1.55) => {
+      const k = new THREE.Group();
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.34, 6), matStandard('#09090b'));
+      k.add(grip);
+      const guard = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.06, 0.16), matStandard('#065f46', { metalness: 0.7 }));
+      guard.position.y = 0.18;
+      k.add(guard);
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.08, len, 0.16), matGlow('#34d399', 1.85));
+      blade.position.y = 0.2 + len * 0.5;
+      k.add(blade);
+      k.rotation.x = Math.PI / 2.2;
+      return k;
+    };
+    weaponPivot.add(makeGhostBlade(1.65));
+    leftArmObj.hand.add(makeGhostBlade(1.15));
+
+    // Swirling Ghostly Wind Cape
+    const cape = new THREE.Mesh(
+      new THREE.BoxGeometry(0.92, 1.45, 0.06),
+      new THREE.MeshStandardMaterial({
+        color: '#064e3b',
+        emissive: '#10b981',
+        emissiveIntensity: 0.45,
+        transparent: true,
+        opacity: 0.72,
+      })
+    );
+    cape.position.set(0, 1.05, -0.34);
+    cape.rotation.x = 0.18;
+    bodyGroup.add(cape);
   }
 
   // Head + Unique Boss Masks/Helms
@@ -1233,6 +1271,23 @@ export function createBossRig(bossId: BossId, variantIndex = 0): BossRig {
     const toothGuard = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.1), matStandard('#ffffff'));
     toothGuard.position.set(0, -0.14, 0.31);
     headGroup.add(toothGuard);
+  } else if (bossId === 'morro') {
+    // Ghostly Ninja Mask + Iconic Spiky Black/Green Hair Crest
+    const ghostSkin = trackMat(matStandard('#6ee7b7', { emissive: '#10b981', emissiveIntensity: 0.35, roughness: 0.35 }));
+    headMesh.material = ghostSkin;
+    const mask = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.32, 0.2, 10), matStandard('#09090b'));
+    mask.position.y = -0.14;
+    headGroup.add(mask);
+    for (let i = -2; i <= 2; i++) {
+      const spike = new THREE.Mesh(
+        new THREE.ConeGeometry(0.11, 0.42 - Math.abs(i) * 0.05, 4),
+        i === 0 ? matGlow('#34d399', 1.4) : matStandard('#09090b')
+      );
+      spike.position.set(i * 0.11, 0.36, 0.02 - Math.abs(i) * 0.04);
+      spike.rotation.z = -i * 0.22;
+      spike.rotation.x = -0.18;
+      headGroup.add(spike);
+    }
   }
 
   // Boss Ground Aura Ring
@@ -1358,4 +1413,118 @@ export function createEnergyVehicleRig(): THREE.Group {
 
   addCastShadow(root);
   return root;
+}
+
+export interface RiyuRig {
+  root: THREE.Group;
+  bodyGroup: THREE.Group;
+  wings: THREE.Object3D[];
+  tail: THREE.Group;
+  mountPoint: THREE.Group;
+}
+
+export function createRiyuRig(): RiyuRig {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const scaleMat = matStandard('#0284c7', {
+    roughness: 0.3,
+    metalness: 0.25,
+    emissive: '#0369a1',
+    emissiveIntensity: 0.4,
+  });
+  const bellyMat = matStandard('#bae6fd', { roughness: 0.4 });
+  const goldMat = matGlow('#facc15', 1.5);
+  const eyeMat = matGlow('#fef08a', 2.2);
+
+  // Cute round-snouted young dragon body
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.78, 1.55), scaleMat);
+  torso.position.y = 0.85;
+  bodyGroup.add(torso);
+
+  const belly = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.24, 1.38), bellyMat);
+  belly.position.set(0, 0.5, 0.02);
+  bodyGroup.add(belly);
+
+  // Saddle / Mount point on Riyu's back for Wyldfyre
+  const mountPoint = new THREE.Group();
+  mountPoint.position.set(0, 1.24, 0.05);
+  bodyGroup.add(mountPoint);
+
+  const saddle = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.1, 0.65), matStandard('#b45309'));
+  saddle.position.set(0, 1.25, 0.05);
+  bodyGroup.add(saddle);
+
+  // Neck & Cute Dragon Head
+  const head = new THREE.Group();
+  head.position.set(0, 1.32, 0.96);
+  const cranium = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.62, 0.8), scaleMat);
+  head.add(cranium);
+  const snout = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.36, 0.48), bellyMat);
+  snout.position.set(0, -0.08, 0.52);
+  head.add(snout);
+
+  for (const s of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.08), eyeMat);
+    eye.position.set(s * 0.28, 0.08, 0.4);
+    head.add(eye);
+
+    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.48, 5), goldMat);
+    horn.position.set(s * 0.24, 0.46, -0.14);
+    horn.rotation.x = -0.55;
+    horn.rotation.z = -s * 0.25;
+    head.add(horn);
+  }
+  bodyGroup.add(head);
+
+  // Cute 4 legs
+  for (const x of [-0.4, 0.4]) {
+    for (const z of [-0.52, 0.52]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.48, 0.26), scaleMat);
+      leg.position.set(x, 0.34, z);
+      bodyGroup.add(leg);
+    }
+  }
+
+  // Glowing Blue-Gold Wings
+  const wings: THREE.Object3D[] = [];
+  const wingMembraneMat = new THREE.MeshBasicMaterial({
+    color: '#38bdf8',
+    transparent: true,
+    opacity: 0.78,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    toneMapped: false,
+  });
+  for (const s of [-1, 1]) {
+    const wingPivot = new THREE.Group();
+    wingPivot.position.set(s * 0.5, 1.15, 0.1);
+    const spar = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.09, 0.1), goldMat);
+    spar.position.set(s * 0.65, 0.18, 0);
+    spar.rotation.z = s * 0.2;
+    wingPivot.add(spar);
+
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.06, 0.85), wingMembraneMat);
+    blade.position.set(s * 0.72, 0.12, -0.25);
+    wingPivot.add(blade);
+
+    bodyGroup.add(wingPivot);
+    wings.push(wingPivot);
+  }
+
+  // Animated Tail
+  const tail = new THREE.Group();
+  tail.position.set(0, 0.82, -0.78);
+  const tail1 = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.36, 0.75), scaleMat);
+  tail1.position.z = -0.36;
+  tail.add(tail1);
+  const tailTip = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.48, 4), goldMat);
+  tailTip.rotation.x = -Math.PI / 2;
+  tailTip.position.z = -0.88;
+  tail.add(tailTip);
+  bodyGroup.add(tail);
+
+  addCastShadow(bodyGroup);
+  return { root, bodyGroup, wings, tail, mountPoint };
 }

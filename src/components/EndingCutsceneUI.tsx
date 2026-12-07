@@ -6,6 +6,7 @@ import { HudState } from '../types/game';
 interface EndingCutsceneUIProps {
   hud: HudState;
   onEnterCity: () => void;
+  onEnterTemple: () => void;
   onShowSummary: () => void;
   onPlayAgain: () => void;
 }
@@ -13,6 +14,7 @@ interface EndingCutsceneUIProps {
 export const EndingCutsceneUI: React.FC<EndingCutsceneUIProps> = ({
   hud,
   onEnterCity,
+  onEnterTemple,
   onShowSummary,
   onPlayAgain,
 }) => {
@@ -77,13 +79,33 @@ export const EndingCutsceneUI: React.FC<EndingCutsceneUIProps> = ({
                 <div>Emir • Aras • Lloyd • Kai • Nya • Zane • Cole • Jay • Usta Wu • Sora • Arin • Wyldfyre</div>
               </div>
 
-              <button
-                onClick={onPlayAgain}
-                className="w-full py-3.5 px-6 rounded-2xl font-black text-base text-slate-950 bg-gradient-to-r from-emerald-300 via-teal-300 to-amber-300 hover:brightness-110 active:scale-95 transition shadow-xl shadow-emerald-500/35 cursor-pointer flex items-center justify-center gap-2"
-              >
-                <RotateCcw className="w-5 h-5" />
-                Tekrar Oyna
-              </button>
+              <div className="rounded-xl bg-purple-950/70 border border-purple-400/50 p-3.5 text-center space-y-1">
+                <div className="text-[11px] font-black tracking-[0.25em] text-purple-300 uppercase">
+                  BÖLÜM 3: KARANLIK ONİ TAPINAĞI
+                </div>
+                <div className="text-xs text-purple-100/90">
+                  Genç ejderha <span className="font-bold text-sky-300">Riyu</span>, Rüzgar Ustası{' '}
+                  <span className="font-bold text-emerald-300">Morro</span> tarafından Karanlık Oni Tapınağı’nda
+                  esir tutuluyor!
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <button
+                  onClick={onEnterTemple}
+                  className="flex-1 py-3.5 px-6 rounded-2xl font-black text-base text-white bg-gradient-to-r from-purple-600 via-fuchsia-600 to-rose-600 hover:brightness-110 active:scale-95 transition shadow-xl shadow-purple-600/40 cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <Sparkles className="w-5 h-5" />
+                  Oni Tapınağı’na Gir
+                </button>
+                <button
+                  onClick={onPlayAgain}
+                  className="py-3.5 px-5 rounded-2xl font-bold text-sm text-emerald-200 bg-slate-800 hover:bg-slate-700 border border-emerald-400/35 transition cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  Tekrar Oyna
+                </button>
+              </div>
             </div>
           </div>
         )}

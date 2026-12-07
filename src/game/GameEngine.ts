@@ -8,6 +8,7 @@ import {
   GameMode,
   HudState,
   LloydFormId,
+  TempleProgressHud,
   TrainingUpgrades,
 } from '../types/game';
 import { CHARACTER_MAP, CHARACTERS, LLOYD_FORM_ORDER, LLOYD_FORMS } from '../data/characters';
@@ -20,11 +21,14 @@ import {
   createDragonRig,
   createEnergyVehicleRig,
   createNinjaRig,
+  createRiyuRig,
   DragonRig,
   NinjaRig,
+  RiyuRig,
 } from './ModelBuilder';
 import { BossArenaWorld, buildBossArenaWorld, buildDojoWorld, DojoWorld } from './EnvironmentBuilder';
 import { buildCityWorld, CityWorld } from './CityWorldBuilder';
+import { buildTempleWorld, TempleWorld } from './TempleWorldBuilder';
 
 interface Projectile {
   mesh: THREE.Mesh;
@@ -109,6 +113,7 @@ export class GameEngine {
   private dojoWorld: DojoWorld;
   private arenaWorld: BossArenaWorld;
   private cityWorld: CityWorld;
+  private templeWorld: TempleWorld;
 
   private rafId = 0;
   private lastTime = 0;
@@ -184,6 +189,16 @@ export class GameEngine {
   private cityEndingStep: 'approaching' | 'slowmo_leap' | 'flash' | 'credits' = 'approaching';
   private cityEndingTimer = 0;
   private cityEndingFlashPlayed = false;
+
+  // Act 3: Oni Temple, Elite Onis, Morro Boss & Riyu Companion / Wyldfyre Mount
+  private templeEnemies: BossEntity[] = [];
+  private templeMorro: BossEntity | null = null;
+  private templeCheckpointIdx = 0;
+  private templeTrapCooldown = 0;
+  private riyuRescued = false;
+  private ridingRiyu = false;
+  private riyuCompanionRig: RiyuRig | null = null;
+  private riyuCompanionPos = new THREE.Vector3(2, 1.8, 2);
 
   // Ending cutscene
   private endingGroup: THREE.Group | null = null;
@@ -281,6 +296,14 @@ export class GameEngine {
     this.cityWorld.group.visible = false;
     this.scene.add(this.cityWorld.group);
 
+    this.templeWorld = buildTempleWorld();
+    this.templeWorld.group.visible = false;
+    this.scene.add(this.templeWorld.group);
+
+    this.riyuCompanionRig = createRiyuRig();
+    this.riyuCompanionRig.root.visible = false;
+    this.scene.add(this.riyuCompanionRig.root);
+
     // Spawn initial lobby character
     this.rebuildPlayerRig();
     this.applyDojoAtmosphere();
@@ -332,7 +355,7 @@ export class GameEngine {
     const ch = this.getActiveCharacter();
     const lloydMult = ch.isLloyd ? LLOYD_FORMS[this.lloydForm].speedMultiplier : 1;
     const formMult = this.dragonFormActive ? 1.32 : this.spiritFormActive ? 1.15 : 1;
-    const dragonUltMult = this.risingDragonTimer > 0 ? 1.85 : 1;
+    const dragonUltMult = this.risingDragonTimer > 0 ? 1.85 : this.ridingRiyu ? 1.65 : 1;
     return ch.stats.speed * lloydMult * formMult * dragonUltMult * (this.spinjitzuTimer > 0 ? 1.38 : 1);
   }
 
@@ -369,6 +392,16 @@ export class GameEngine {
     this.hemiLight.intensity = 1.05;
     this.dirLight.color.set('#fef9c3');
     this.dirLight.intensity = 1.65;
+  }
+
+  private applyTempleAtmosphere(): void {
+    this.scene.background = new THREE.Color('#0d0518');
+    this.scene.fog = new THREE.FogExp2('#1b092e', 0.014);
+    this.hemiLight.color.set('#c084fc');
+    this.hemiLight.groundColor.set('#4c0519');
+    this.hemiLight.intensity = 1.0;
+    this.dirLight.color.set('#e9d5ff');
+    this.dirLight.intensity = 1.55;
   }
 
   private applyDojoAtmosphere(goldenVictory = false): void {
@@ -425,7 +458,19 @@ export class GameEngine {
 
     this.clearBossEntities();
     this.clearCityEnemies();
+    this.clearTempleEnemies();
     this.particles.clearTelegraphs();
+  }
+
+  private clearTempleEnemies(): void {
+    for (const e of this.templeEnemies) {
+      this.scene.remove(e.rig.root);
+    }
+    this.templeEnemies = [];
+    if (this.templeMorro) {
+      this.scene.remove(this.templeMorro.rig.root);
+      this.templeMorro = null;
+    }
   }
 
   private clearCityEnemies(): void {
@@ -489,6 +534,9 @@ export class GameEngine {
     this.lloydForm = 'normal';
     this.dragonFormActive = false;
     this.spiritFormActive = false;
+    if (id !== 'wyldfyre' && this.ridingRiyu) {
+      this.ridingRiyu = false;
+    }
     this.rebuildPlayerRig();
     const colors = this.getActiveColors();
     this.particles.burst(
@@ -619,6 +667,7 @@ export class GameEngine {
     this.dojoWorld.group.visible = true;
     this.arenaWorld.group.visible = false;
     this.cityWorld.group.visible = false;
+    this.templeWorld.group.visible = false;
     this.applyDojoAtmosphere(false);
     this.audio.setTrack('lobby');
 
@@ -653,6 +702,8 @@ export class GameEngine {
     this.dojoWorld.group.visible = true;
     this.arenaWorld.group.visible = false;
     this.cityWorld.group.visible = false;
+    this.templeWorld.group.visible = false;
+    this.ridingRiyu = false;
     this.applyDojoAtmosphere(false);
     this.audio.setTrack('lobby');
 
@@ -677,6 +728,7 @@ export class GameEngine {
     this.dojoWorld.group.visible = false;
     this.arenaWorld.group.visible = false;
     this.cityWorld.group.visible = true;
+    this.templeWorld.group.visible = false;
     this.applyCityAtmosphere();
     this.audio.setTrack('lobby');
 
@@ -770,6 +822,129 @@ export class GameEngine {
     });
   }
 
+  public enterOniTemple(): void {
+    this.audio.unlock();
+    this.clearCombatObjects();
+    this.clearEndingStage();
+    this.particles.clearAll();
+
+    this.mode = 'temple';
+    this.dojoWorld.group.visible = false;
+    this.arenaWorld.group.visible = false;
+    this.cityWorld.group.visible = false;
+    this.templeWorld.group.visible = true;
+    this.templeWorld.resetBridges();
+    this.templeWorld.riyuCageMesh.visible = !this.riyuRescued;
+    this.templeWorld.cagedRiyu.root.visible = !this.riyuRescued;
+    this.applyTempleAtmosphere();
+    this.audio.setTrack('boss');
+
+    this.templeCheckpointIdx = 0;
+    this.templeTrapCooldown = 0;
+    this.playerPos.copy(this.templeWorld.checkpoints[0]);
+    this.playerVel.set(0, 0, 0);
+    this.playerYaw = Math.PI;
+    this.playerGrounded = true;
+    this.playerMaxHp = this.computeMaxHp();
+    this.playerHp = this.playerMaxHp;
+    this.elementalEnergy = 100;
+    this.dragonCharge = 100;
+    this.lloydTransformEnergy = 100;
+    this.specialFormEnergy = 100;
+    this.spinjitzuTimer = 0;
+
+    this.spawnTempleGuardsAndMorro();
+    this.rebuildPlayerRig();
+    if (this.playerRig) {
+      this.playerRig.root.visible = true;
+      this.playerRig.root.position.copy(this.playerPos);
+      this.playerRig.root.rotation.y = this.playerYaw;
+    }
+
+    this.addCallout('BÖLÜM 3: KARANLIK ONİ TAPINAĞI! Riyu’yu Kurtar!', '#c084fc', true);
+    this.pushHudState();
+  }
+
+  private spawnTempleGuardsAndMorro(): void {
+    this.clearTempleEnemies();
+
+    const addEliteOni = (name: string, pos: THREE.Vector3, hp: number) => {
+      const rig = createBossRig('normal_oni', 0);
+      rig.root.scale.setScalar(1.38);
+      rig.root.position.copy(pos);
+      this.scene.add(rig.root);
+      this.templeEnemies.push({
+        name,
+        rig,
+        pos: pos.clone(),
+        vel: new THREE.Vector3(),
+        yaw: 0,
+        hp,
+        maxHp: hp,
+        alive: true,
+        attackTimer: 1.8 + Math.random() * 1.2,
+        actionState: 'chase',
+        actionTimer: 0,
+        dashDir: new THREE.Vector3(),
+        hitFlash: 0,
+        variantIndex: 0,
+        spinTicks: 0,
+        attackAnimTimer: 0,
+      });
+    };
+
+    // Guarding Start Courtyard, Parkour Checkpoint 1, and Sanctum Entrance
+    addEliteOni('Elit Oni Muhafızı 1', new THREE.Vector3(-4.5, 0, -2.5), 420);
+    addEliteOni('Elit Oni Muhafızı 2', new THREE.Vector3(4.5, 0, -2.5), 420);
+    addEliteOni('Elit Oni Şampiyonu 1', new THREE.Vector3(-4.5, 1.4, -39), 520);
+    addEliteOni('Elit Oni Şampiyonu 2', new THREE.Vector3(4.5, 1.4, -39), 520);
+
+    // Final Temple Boss: MORRO (Master of Wind) guarding Riyu's cage!
+    const morroRig = createBossRig('morro', 0);
+    const morroPos = new THREE.Vector3(0, 2.0, -79);
+    morroRig.root.position.copy(morroPos);
+    this.scene.add(morroRig.root);
+    this.templeMorro = {
+      name: 'Morro (Rüzgarın Ustası)',
+      rig: morroRig,
+      pos: morroPos,
+      vel: new THREE.Vector3(),
+      yaw: 0,
+      hp: 1550,
+      maxHp: 1550,
+      alive: true,
+      attackTimer: 2.0,
+      actionState: 'chase',
+      actionTimer: 0,
+      dashDir: new THREE.Vector3(),
+      hitFlash: 0,
+      variantIndex: 0,
+      spinTicks: 0,
+      attackAnimTimer: 0,
+    };
+  }
+
+  public toggleMountRiyu(): void {
+    this.audio.unlock();
+    if (!this.riyuRescued || this.selectedCharacterId !== 'wyldfyre') return;
+    if (!this.isPlayableMode() && this.mode !== 'lobby') return;
+    if (this.risingDragonTimer > 0) return;
+
+    this.ridingRiyu = !this.ridingRiyu;
+    if (this.ridingRiyu) {
+      this.spinjitzuTimer = 0;
+      this.playerGrounded = false;
+      this.playerPos.y = Math.max(this.playerPos.y, 1.5);
+      this.particles.burst(this.playerPos, '#38bdf8', '#fb923c', 30, 9, 1.2, 4);
+      this.particles.spawnShockwave(this.playerPos, '#38bdf8', 0.8, 6.0, 0.5);
+      this.audio.playDragonRoar();
+      this.addCallout('WYLDFYRE & RIYU: GÖKYÜZÜ UÇUŞU!', '#38bdf8', true);
+    } else {
+      this.addCallout('Riyu’dan İnildi', '#fb923c');
+    }
+    this.pushHudState();
+  }
+
   public startBossRush(stageIndex = 0): void {
     this.audio.unlock();
     this.clearCombatObjects();
@@ -784,6 +959,8 @@ export class GameEngine {
     this.dojoWorld.group.visible = false;
     this.arenaWorld.group.visible = true;
     this.cityWorld.group.visible = false;
+    this.templeWorld.group.visible = false;
+    this.ridingRiyu = false;
     this.applyBossAtmosphere(this.currentBossIndex);
     this.audio.setTrack('boss');
     this.audio.playBossIntro();
@@ -843,6 +1020,9 @@ export class GameEngine {
     this.lloydForm = 'normal';
     this.dragonFormActive = false;
     this.spiritFormActive = false;
+    this.riyuRescued = false;
+    this.ridingRiyu = false;
+    if (this.riyuCompanionRig) this.riyuCompanionRig.root.visible = false;
     this.returnToLobby();
   }
 
@@ -906,12 +1086,20 @@ export class GameEngine {
   }
 
   private isPlayableMode(): boolean {
-    return this.mode === 'dojo' || this.mode === 'boss' || this.mode === 'city';
+    return this.mode === 'dojo' || this.mode === 'boss' || this.mode === 'city' || this.mode === 'temple';
   }
 
   public triggerJumpOrDash(): void {
     this.audio.unlock();
     if (!this.isPlayableMode()) return;
+
+    // Riding Riyu allows free high-speed flight!
+    if (this.ridingRiyu) {
+      this.playerVel.y = 9.5;
+      this.playerGrounded = false;
+      this.particles.burst(this.playerPos, '#38bdf8', '#facc15', 10, 5, 0.8, -1, 0.35);
+      return;
+    }
 
     // While physically transformed into Rising Dragon, Space triggers a blazing Dragon Dash Surge!
     if (this.risingDragonTimer > 0) {
@@ -980,8 +1168,14 @@ export class GameEngine {
       this.cameraShake = 0.35;
       if (this.mode === 'boss') this.hitBossesInArea(this.playerPos, 7.5, burstDmg, true);
       else if (this.mode === 'city') this.hitCityEnemiesInArea(this.playerPos, 7.5, burstDmg, true);
+      else if (this.mode === 'temple') this.hitTempleEnemiesInArea(this.playerPos, 7.5, burstDmg, true);
       else if (this.mode === 'dojo') this.hitDojoTargetsInArea(this.playerPos, 7.5, burstDmg, true);
       return;
+    }
+
+    // If Wyldfyre is riding Riyu, melee also unleashes a Riyu Blue Elemental Blast + Wyldfyre Heat Slash!
+    if (this.ridingRiyu) {
+      this.fireRiyuComboBlast();
     }
 
     this.faceNearestTarget(11);
@@ -1011,7 +1205,43 @@ export class GameEngine {
       this.hitBossesInArea(hitCenter, reach, dmg, this.meleeStep === 2);
     } else if (this.mode === 'city') {
       this.hitCityEnemiesInArea(hitCenter, reach, dmg, this.meleeStep === 2);
+    } else if (this.mode === 'temple') {
+      this.hitTempleEnemiesInArea(hitCenter, reach, dmg, this.meleeStep === 2);
     }
+  }
+
+  private fireRiyuComboBlast(): void {
+    this.faceNearestTarget(28);
+    const dir = new THREE.Vector3(Math.sin(this.playerYaw), 0, Math.cos(this.playerYaw)).normalize();
+    const spawnPos = new THREE.Vector3(
+      this.playerPos.x + dir.x * 1.6,
+      this.playerPos.y + 1.4,
+      this.playerPos.z + dir.z * 1.6
+    );
+    const mat = new THREE.MeshStandardMaterial({
+      color: '#38bdf8',
+      emissive: new THREE.Color('#0ea5e9'),
+      emissiveIntensity: 2.2,
+      toneMapped: false,
+    });
+    const mesh = new THREE.Mesh(this.projGeo, mat);
+    mesh.position.copy(spawnPos);
+    mesh.scale.setScalar(1.25);
+    this.scene.add(mesh);
+
+    this.projectiles.push({
+      mesh,
+      pos: spawnPos,
+      vel: dir.multiplyScalar(28),
+      radius: 1.0,
+      damage: Math.round(this.computeElementDamage() * 1.45),
+      fromPlayer: true,
+      color: '#38bdf8',
+      secondaryColor: '#facc15',
+      life: 2.2,
+      deflected: false,
+    });
+    this.audio.playElementBall();
   }
 
   public triggerElementBall(): void {
@@ -1232,6 +1462,22 @@ export class GameEngine {
           bestPos = e.pos;
         }
       }
+    } else if (this.mode === 'temple') {
+      for (const e of this.templeEnemies) {
+        if (!e.alive) continue;
+        const d = e.pos.distanceTo(this.playerPos);
+        if (d < bestDist) {
+          bestDist = d;
+          bestPos = e.pos;
+        }
+      }
+      if (this.templeMorro && this.templeMorro.alive) {
+        const d = this.templeMorro.pos.distanceTo(this.playerPos);
+        if (d < bestDist) {
+          bestDist = d;
+          bestPos = this.templeMorro.pos;
+        }
+      }
     } else if (this.mode === 'dojo') {
       for (const dm of this.dojoWorld.dummies) {
         const d = dm.pos.distanceTo(this.playerPos);
@@ -1417,7 +1663,7 @@ export class GameEngine {
   }
 
   private damagePlayer(amount: number, drainEnergy = false): void {
-    if (this.mode !== 'boss' && this.mode !== 'city') return;
+    if (this.mode !== 'boss' && this.mode !== 'city' && this.mode !== 'temple') return;
 
     // USTA WU SPIRIT FORM: 100% immune to all enemy damage!
     if (this.spiritFormActive) {
@@ -1470,12 +1716,113 @@ export class GameEngine {
         this.invulnTimer = 1.5;
         this.addCallout('Şehir Meydanında Yeniden Toparlandın!', '#38bdf8', true);
         this.pushHudState();
+      } else if (this.mode === 'temple') {
+        // Respawn at latest Temple checkpoint
+        this.playerHp = this.playerMaxHp;
+        this.playerPos.copy(this.templeWorld.checkpoints[this.templeCheckpointIdx]);
+        this.playerVel.set(0, 0, 0);
+        this.invulnTimer = 1.5;
+        this.addCallout('Tapınak Kontrol Noktasında Toparlandın!', '#c084fc', true);
+        this.pushHudState();
       } else {
         this.mode = 'defeat';
         this.particles.clearTelegraphs();
         this.addCallout('Yenildin! Dojo’da Güçlenip Tekrar Dene!', '#ef4444', true);
         this.pushHudState();
       }
+    }
+  }
+
+  private hitTempleEnemiesInArea(center: THREE.Vector3, radius: number, damage: number, heavy: boolean): void {
+    for (const e of this.templeEnemies) {
+      if (!e.alive) continue;
+      const dist = Math.hypot(e.pos.x - center.x, e.pos.z - center.z);
+      if (dist <= radius + 1.3 && Math.abs(e.pos.y - center.y) < 3.5) {
+        this.damageTempleEnemy(e, damage, heavy);
+      }
+    }
+    if (this.templeMorro && this.templeMorro.alive) {
+      const dist = Math.hypot(this.templeMorro.pos.x - center.x, this.templeMorro.pos.z - center.z);
+      if (dist <= radius + 1.4 && Math.abs(this.templeMorro.pos.y - center.y) < 4.0) {
+        this.damageMorro(this.templeMorro, damage, heavy);
+      }
+    }
+  }
+
+  private damageTempleEnemy(enemy: BossEntity, amount: number, heavy = false): void {
+    if (!enemy.alive) return;
+    enemy.hp = Math.max(0, enemy.hp - amount);
+    enemy.hitFlash = 0.16;
+    this.comboCount += 1;
+    this.comboResetTimer = 3.2;
+    if (this.comboCount > this.stats.maxCombo) this.stats.maxCombo = this.comboCount;
+    this.dragonCharge = Math.min(100, this.dragonCharge + (heavy ? 14 : 7));
+    this.elementalEnergy = Math.min(100, this.elementalEnergy + 6);
+
+    const colors = this.getActiveColors();
+    this.particles.burst(
+      new THREE.Vector3(enemy.pos.x, enemy.pos.y + 1.6, enemy.pos.z),
+      colors.aura,
+      '#ffffff',
+      heavy ? 22 : 11,
+      8,
+      1.0,
+      3.5
+    );
+    this.audio.playHit(heavy);
+
+    if (enemy.hp <= 0) {
+      enemy.alive = false;
+      this.scene.remove(enemy.rig.root);
+      this.particles.burst(new THREE.Vector3(enemy.pos.x, enemy.pos.y + 1.5, enemy.pos.z), '#c084fc', '#facc15', 34, 10, 1.2, 5);
+      this.particles.spawnShockwave(enemy.pos, '#c084fc', 0.8, 7.0, 0.5);
+      this.upgrades.chiPoints += 35;
+      this.addCallout(`${enemy.name} Yenildi! +35 Chi`, '#4ade80', true);
+      this.pushHudState();
+    }
+  }
+
+  private damageMorro(morro: BossEntity, amount: number, heavy = false): void {
+    if (!morro.alive) return;
+    morro.hp = Math.max(0, morro.hp - amount);
+    morro.hitFlash = 0.16;
+    this.comboCount += 1;
+    this.comboResetTimer = 3.2;
+    if (this.comboCount > this.stats.maxCombo) this.stats.maxCombo = this.comboCount;
+    this.dragonCharge = Math.min(100, this.dragonCharge + (heavy ? 12 : 6));
+    this.elementalEnergy = Math.min(100, this.elementalEnergy + 6);
+
+    const colors = this.getActiveColors();
+    this.particles.burst(
+      new THREE.Vector3(morro.pos.x, morro.pos.y + 1.8, morro.pos.z),
+      '#34d399',
+      colors.aura,
+      heavy ? 24 : 12,
+      8.5,
+      1.1,
+      4
+    );
+    this.audio.playHit(heavy);
+
+    if (morro.hp <= 0) {
+      morro.alive = false;
+      this.scene.remove(morro.rig.root);
+      this.particles.clearTelegraphs();
+      this.particles.burst(new THREE.Vector3(morro.pos.x, morro.pos.y + 2, morro.pos.z), '#34d399', '#facc15', 55, 13, 1.5, 7, 1.0);
+      this.particles.spawnShockwave(morro.pos, '#34d399', 1.2, 12, 0.75);
+
+      // SHATTER RIYU'S ENERGY CAGE & FREE RIYU!
+      this.templeWorld.riyuCageMesh.visible = false;
+      this.templeWorld.cagedRiyu.root.visible = false;
+      this.particles.burst(new THREE.Vector3(0, 4.0, -87.5), '#38bdf8', '#facc15', 60, 14, 1.5, 7, 1.2);
+      this.particles.spawnShockwave(new THREE.Vector3(0, 2.2, -87.5), '#38bdf8', 1.0, 14, 0.8);
+      this.audio.playWuChime();
+
+      this.riyuRescued = true;
+      this.upgrades.chiPoints += 120;
+      this.mode = 'temple_victory';
+      this.addCallout('MORRO YENİLDİ! RIYU KURTARILDI!', '#38bdf8', true);
+      this.pushHudState();
     }
   }
 
@@ -2526,7 +2873,7 @@ export class GameEngine {
         this.mode = 'boss';
         this.pushHudState();
       }
-    } else if (this.mode === 'dojo' || this.mode === 'boss' || this.mode === 'city') {
+    } else if (this.mode === 'dojo' || this.mode === 'boss' || this.mode === 'city' || this.mode === 'temple') {
       this.stats.elapsedSeconds += dt;
       if (this.mode === 'dojo') {
         this.dojoWorld.update(dt, time, true);
@@ -2536,16 +2883,24 @@ export class GameEngine {
         this.updateBosses(dt, time);
       } else if (this.mode === 'city') {
         this.updateCityMode(dt, time);
+      } else if (this.mode === 'temple') {
+        this.updateTempleMode(dt, time);
       }
 
       this.updatePlayer(dt, time);
       this.updateProjectiles(dt);
       this.updateMeteors(dt);
       this.updatePlayerRisingDragon(dt, time);
+      this.updateRiyuCompanion(dt, time);
       this.updateGameplayCamera(dt);
     } else {
-      // boss_victory / defeat
-      this.arenaWorld.update(dt, time);
+      // boss_victory / defeat / temple_victory
+      if (this.mode === 'temple_victory') {
+        this.templeWorld.update(dt, time, this.playerPos);
+        this.updateRiyuCompanion(dt, time);
+      } else {
+        this.arenaWorld.update(dt, time);
+      }
       this.animatePlayerIdle(dt, time);
     }
 
@@ -2735,32 +3090,81 @@ export class GameEngine {
       this.playerYaw += diff * Math.min(1, dt * 14);
     }
 
-    // Gravity, Jump & Dragon Form Hover / Flight
+    // Gravity, Jump, Dragon Form Hover / Flight & Temple Platforming
     if (this.risingDragonTimer > 0) {
       // Smooth soaring altitude while physically transformed into the 3D Elemental Dragon!
-      this.playerPos.y = THREE.MathUtils.lerp(this.playerPos.y, 2.5 + Math.sin(time * 5.5) * 0.45, dt * 8);
+      const baseAlt = this.mode === 'temple' ? Math.max(2.5, this.playerPos.y) : 2.5;
+      this.playerPos.y = THREE.MathUtils.lerp(this.playerPos.y, baseAlt + Math.sin(time * 5.5) * 0.35, dt * 8);
       this.playerVel.y = 0;
       this.playerGrounded = false;
+    } else if (this.ridingRiyu) {
+      // Wyldfyre flying freely on Riyu's back!
+      if (this.keys.has('Space')) {
+        this.playerVel.y = Math.min(10.0, this.playerVel.y + 24 * dt);
+      } else {
+        this.playerVel.y = THREE.MathUtils.lerp(this.playerVel.y, Math.sin(time * 3.5) * 0.6, dt * 4);
+      }
+      this.playerPos.y = THREE.MathUtils.clamp(this.playerPos.y + this.playerVel.y * dt, 1.4, 14.0);
+      this.playerGrounded = false;
+      if (Math.random() < 0.55) {
+        this.particles.spawn({
+          pos: new THREE.Vector3(this.playerPos.x, this.playerPos.y - 0.3, this.playerPos.z),
+          vel: new THREE.Vector3((Math.random() - 0.5) * 2, -1.2, (Math.random() - 0.5) * 2),
+          color: Math.random() > 0.4 ? '#38bdf8' : '#facc15',
+          size: 0.75,
+          life: 0.45,
+          gravity: 0,
+        });
+      }
     } else if (this.dragonFormActive && this.keys.has('Space')) {
       // Holding Space in Dragon Form lets the ninja hover & ascend smoothly!
       this.playerVel.y = Math.min(8.0, this.playerVel.y + 22 * dt);
-      this.playerPos.y = Math.min(6.8, this.playerPos.y + this.playerVel.y * dt);
+      this.playerPos.y = Math.min(9.5, this.playerPos.y + this.playerVel.y * dt);
       this.playerGrounded = false;
-    } else if (!this.playerGrounded || this.playerVel.y > 0) {
-      const grav = this.dragonFormActive ? 13.5 : 32; // Smooth gliding descent in Dragon Form!
+    } else if (!this.playerGrounded || this.playerVel.y > 0 || this.mode === 'temple') {
+      const grav = this.dragonFormActive ? 13.5 : 30;
       this.playerVel.y -= grav * dt;
       this.playerPos.y += this.playerVel.y * dt;
-      if (this.playerPos.y <= 0) {
+
+      if (this.mode === 'temple') {
+        const ground = this.templeWorld.getGroundHeight(this.playerPos.x, this.playerPos.z, this.playerPos.y);
+        if (ground.platform && this.playerPos.y <= ground.y && this.playerVel.y <= 0) {
+          this.playerPos.y = ground.y;
+          this.playerVel.y = 0;
+          this.playerGrounded = true;
+          if (ground.platform.dx) {
+            this.playerPos.x += ground.platform.dx;
+          }
+          if (ground.platform.collapsible && ground.platform.collapseState === 'solid') {
+            ground.platform.collapseState = 'shaking';
+            ground.platform.collapseTimer = 0.85;
+          }
+        } else {
+          this.playerGrounded = false;
+        }
+        // Void / Lava fall respawn at latest Temple checkpoint
+        if (this.playerPos.y < -4.2) {
+          this.playerPos.copy(this.templeWorld.checkpoints[this.templeCheckpointIdx]);
+          this.playerVel.set(0, 0, 0);
+          this.playerGrounded = true;
+          this.templeWorld.resetBridges();
+          this.damagePlayer(18);
+          this.addCallout('Boşluğa Düştün! Kontrol Noktasına Dönüldü!', '#f87171', true);
+        }
+      } else if (this.playerPos.y <= 0) {
         this.playerPos.y = 0;
         this.playerVel.y = 0;
         this.playerGrounded = true;
       }
     }
 
-    // Keep inside Dojo, Arena, or Ninjago City bounds
+    // Keep inside Dojo, Arena, City, or Oni Temple bounds
     if (this.mode === 'city') {
       this.playerPos.x = THREE.MathUtils.clamp(this.playerPos.x, -30, 30);
       this.playerPos.z = THREE.MathUtils.clamp(this.playerPos.z, -29, 29);
+    } else if (this.mode === 'temple') {
+      this.playerPos.x = THREE.MathUtils.clamp(this.playerPos.x, -16.5, 16.5);
+      this.playerPos.z = THREE.MathUtils.clamp(this.playerPos.z, -90, 12);
     } else {
       const maxRadius = this.mode === 'dojo' ? 18.2 : 22.4;
       this.clampToArena(this.playerPos, maxRadius);
@@ -2807,6 +3211,8 @@ export class GameEngine {
           this.hitBossesInArea(this.playerPos, 3.8, spinDmg, false);
         } else if (this.mode === 'city') {
           this.hitCityEnemiesInArea(this.playerPos, 3.8, spinDmg, false);
+        } else if (this.mode === 'temple') {
+          this.hitTempleEnemiesInArea(this.playerPos, 3.8, spinDmg, false);
         }
       }
     } else if (this.playerRig) {
@@ -2814,10 +3220,19 @@ export class GameEngine {
       this.playerRig.bodyGroup.rotation.y = 0;
     }
 
-    // Animate Ninja Rig
+    // Animate Ninja Rig (or Seated Position on Riyu!)
     if (this.playerRig) {
-      this.playerRig.root.position.copy(this.playerPos);
-      this.playerRig.root.rotation.y = this.playerYaw;
+      if (this.ridingRiyu) {
+        this.playerRig.root.position.set(this.playerPos.x, this.playerPos.y + 0.88, this.playerPos.z);
+        this.playerRig.root.rotation.y = this.playerYaw;
+        this.playerRig.leftLeg.rotation.x = -0.9;
+        this.playerRig.rightLeg.rotation.x = -0.9;
+        this.playerRig.auraRing.visible = false;
+      } else {
+        this.playerRig.auraRing.visible = true;
+        this.playerRig.root.position.copy(this.playerPos);
+        this.playerRig.root.rotation.y = this.playerYaw;
+      }
       this.playerRig.auraRing.rotation.z = time * 1.6;
       if (this.playerRig.floatingHalo) {
         this.playerRig.floatingHalo.rotation.z = time * 1.9;
@@ -2899,7 +3314,7 @@ export class GameEngine {
         });
       }
 
-      let remove = p.life <= 0 || p.pos.length() > 36;
+      let remove = p.life <= 0 || p.pos.distanceTo(this.playerPos) > 46;
 
       if (!remove && p.fromPlayer) {
         if (this.mode === 'boss') {
@@ -2932,6 +3347,25 @@ export class GameEngine {
                 remove = true;
                 break;
               }
+            }
+          }
+        } else if (this.mode === 'temple') {
+          for (const e of this.templeEnemies) {
+            if (!e.alive) continue;
+            const d = Math.hypot(e.pos.x - p.pos.x, e.pos.z - p.pos.z);
+            if (d < p.radius + 1.3 && Math.abs(e.pos.y + 1.2 - p.pos.y) < 2.6) {
+              this.damageTempleEnemy(e, p.damage, p.deflected);
+              this.particles.burst(p.pos, p.color, p.secondaryColor, 16, 8, 1.0, 3);
+              remove = true;
+              break;
+            }
+          }
+          if (!remove && this.templeMorro && this.templeMorro.alive) {
+            const d = Math.hypot(this.templeMorro.pos.x - p.pos.x, this.templeMorro.pos.z - p.pos.z);
+            if (d < p.radius + 1.4 && Math.abs(this.templeMorro.pos.y + 1.2 - p.pos.y) < 3.0) {
+              this.damageMorro(this.templeMorro, p.damage, p.deflected);
+              this.particles.burst(p.pos, p.color, p.secondaryColor, 18, 8, 1.0, 3);
+              remove = true;
             }
           }
         } else if (this.mode === 'dojo') {
@@ -3022,6 +3456,22 @@ export class GameEngine {
           best = e.pos;
         }
       }
+    } else if (this.mode === 'temple') {
+      for (const e of this.templeEnemies) {
+        if (!e.alive) continue;
+        const d = e.pos.distanceTo(fromPos);
+        if (d < bestDist) {
+          bestDist = d;
+          best = e.pos;
+        }
+      }
+      if (this.templeMorro && this.templeMorro.alive) {
+        const d = this.templeMorro.pos.distanceTo(fromPos);
+        if (d < bestDist) {
+          bestDist = d;
+          best = this.templeMorro.pos;
+        }
+      }
     } else if (this.mode === 'dojo') {
       for (const t of this.dojoWorld.targets) {
         if (!t.active) continue;
@@ -3061,6 +3511,207 @@ export class GameEngine {
         }
       }
     }
+  }
+
+  private updateTempleMode(dt: number, time: number): void {
+    const res = this.templeWorld.update(dt, time, this.playerPos);
+    if (res.trapHit && this.templeTrapCooldown <= 0) {
+      this.templeTrapCooldown = 0.85;
+      this.damagePlayer(18);
+      this.addCallout('Lazer Tuzağı!', '#f43f5e');
+    }
+    this.templeTrapCooldown = Math.max(0, this.templeTrapCooldown - dt);
+
+    // Update Parkour Checkpoints
+    if (this.playerPos.z < -29 && this.templeCheckpointIdx < 1) {
+      this.templeCheckpointIdx = 1;
+      this.addCallout('Kontrol Noktası 1 Açıldı!', '#c084fc', true);
+    }
+    if (this.playerPos.z < -63 && this.templeCheckpointIdx < 2) {
+      this.templeCheckpointIdx = 2;
+      this.addCallout('İç Tapınak Sunağı: MORRO!', '#34d399', true);
+    }
+
+    // Update Elite Oni Warriors (Guarding Temple Courtyard & Parkour)
+    for (const enemy of this.templeEnemies) {
+      if (!enemy.alive) continue;
+      const toPlayer = new THREE.Vector3(this.playerPos.x - enemy.pos.x, 0, this.playerPos.z - enemy.pos.z);
+      const dist = toPlayer.length();
+      const dir = dist > 0.01 ? toPlayer.clone().divideScalar(dist) : new THREE.Vector3(0, 0, 1);
+
+      if (enemy.hitFlash > 0) {
+        enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
+        for (const m of enemy.rig.hitFlashMaterials) {
+          m.emissive.set(enemy.hitFlash > 0 ? '#ffffff' : '#6d28d9');
+          m.emissiveIntensity = enemy.hitFlash > 0 ? 1.2 : 0.25;
+        }
+      }
+
+      // Only engage if player is on/near the same temple section
+      if (Math.abs(this.playerPos.z - enemy.pos.z) < 16 && dist < 18) {
+        enemy.yaw = Math.atan2(dir.x, dir.z);
+        if (dist > 3.6) {
+          enemy.pos.x += dir.x * 5.2 * dt;
+          enemy.pos.z += dir.z * 5.2 * dt;
+        }
+        enemy.attackTimer -= dt;
+        if (enemy.attackTimer <= 0) {
+          enemy.attackTimer = 2.4;
+          if (Math.random() < 0.55) {
+            // Purple Shadow Slash Orbs
+            for (const sp of [-0.2, 0, 0.2]) {
+              const d = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), sp);
+              this.spawnBossProjectile(
+                new THREE.Vector3(enemy.pos.x, enemy.pos.y + 1.6, enemy.pos.z),
+                d,
+                14.5,
+                22,
+                '#a855f7'
+              );
+            }
+          } else {
+            // Heavy Ground Slam
+            const slamPos = enemy.pos.clone();
+            this.particles.addTelegraph(slamPos, 4.6, '#c084fc', 0.85, () => {
+              if (this.mode !== 'temple') return;
+              this.particles.spawnShockwave(slamPos, '#a855f7', 0.8, 6.2, 0.45);
+              this.audio.playHit(true);
+              if (Math.hypot(this.playerPos.x - slamPos.x, this.playerPos.z - slamPos.z) < 4.8 && Math.abs(this.playerPos.y - slamPos.y) < 1.8) {
+                this.damagePlayer(25);
+              }
+            });
+          }
+        }
+      }
+      enemy.rig.root.position.copy(enemy.pos);
+      enemy.rig.root.rotation.y = enemy.yaw;
+    }
+
+    // Update Final Temple Boss: MORRO (Master of Wind) at the Inner Sanctum!
+    const morro = this.templeMorro;
+    if (morro && morro.alive && this.playerPos.z < -61) {
+      const toPlayer = new THREE.Vector3(this.playerPos.x - morro.pos.x, 0, this.playerPos.z - morro.pos.z);
+      const dist = toPlayer.length();
+      const dir = dist > 0.01 ? toPlayer.clone().divideScalar(dist) : new THREE.Vector3(0, 0, 1);
+
+      if (morro.hitFlash > 0) {
+        morro.hitFlash = Math.max(0, morro.hitFlash - dt);
+        for (const m of morro.rig.hitFlashMaterials) {
+          m.emissive.set(morro.hitFlash > 0 ? '#ffffff' : '#10b981');
+          m.emissiveIntensity = morro.hitFlash > 0 ? 1.2 : 0.25;
+        }
+      }
+
+      morro.rig.auraRing.rotation.z = -time * 1.8;
+
+      if (morro.actionState === 'dash') {
+        morro.actionTimer -= dt;
+        morro.pos.x += morro.dashDir.x * 20 * dt;
+        morro.pos.z += morro.dashDir.z * 20 * dt;
+        morro.pos.x = THREE.MathUtils.clamp(morro.pos.x, -14, 14);
+        morro.pos.z = THREE.MathUtils.clamp(morro.pos.z, -89, -66);
+        if (dist < 2.2 && Math.abs(this.playerPos.y - morro.pos.y) < 2.2) {
+          this.damagePlayer(26);
+        }
+        if (morro.actionTimer <= 0) {
+          morro.actionState = 'chase';
+        }
+      } else {
+        morro.yaw = Math.atan2(dir.x, dir.z);
+        if (dist > 4.5) {
+          morro.pos.x += dir.x * 6.8 * dt;
+          morro.pos.z += dir.z * 6.8 * dt;
+          morro.pos.x = THREE.MathUtils.clamp(morro.pos.x, -14, 14);
+          morro.pos.z = THREE.MathUtils.clamp(morro.pos.z, -89, -66);
+        }
+
+        const walkPhase = time * 7;
+        morro.rig.leftLeg.rotation.x = Math.sin(walkPhase) * 0.5;
+        morro.rig.rightLeg.rotation.x = -Math.sin(walkPhase) * 0.5;
+        morro.rig.rightArm.rotation.x = Math.sin(walkPhase) * 0.45 - 0.35;
+
+        morro.attackTimer -= dt;
+        if (morro.attackTimer <= 0) {
+          morro.attackTimer = 2.05;
+          const roll = Math.random();
+          if (roll < 0.38) {
+            // Cursed Ghost Wind Blades (deflectable!)
+            this.setBossWarning('Morro: Lanetli Hayalet Kılıçları — Spinjitzu ile Saptır!');
+            for (const sp of [-0.32, -0.1, 0.1, 0.32]) {
+              const d = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), sp);
+              this.spawnBossProjectile(
+                new THREE.Vector3(morro.pos.x, morro.pos.y + 1.8, morro.pos.z),
+                d,
+                17,
+                24,
+                '#34d399'
+              );
+            }
+          } else if (roll < 0.72) {
+            // Wind Tornado Shockwave!
+            this.setBossWarning('Morro: Rüzgar Kasırgası — Zıpla!');
+            const mCenter = morro.pos.clone();
+            this.particles.addTelegraph(mCenter, 9.5, '#10b981', 0.85, () => {
+              if (this.mode !== 'temple') return;
+              this.particles.spawnShockwave(mCenter, '#34d399', 1.0, 11.5, 0.55);
+              this.audio.playSpinjitzu();
+              if (Math.hypot(this.playerPos.x - mCenter.x, this.playerPos.z - mCenter.z) < 10.2 && this.playerPos.y < mCenter.y + 1.6) {
+                this.damagePlayer(28);
+              }
+            });
+          } else {
+            // Ghost Air Dash
+            this.setBossWarning('Morro: Hayalet Rüzgar Atılımı!');
+            morro.dashDir.copy(dir);
+            morro.actionState = 'dash';
+            morro.actionTimer = 0.55;
+          }
+        }
+      }
+
+      morro.rig.root.position.copy(morro.pos);
+      morro.rig.root.rotation.y = morro.yaw;
+    }
+  }
+
+  private updateRiyuCompanion(dt: number, time: number): void {
+    if (!this.riyuCompanionRig) return;
+
+    const shouldShow =
+      this.riyuRescued &&
+      this.risingDragonTimer <= 0 &&
+      (this.mode === 'dojo' ||
+        this.mode === 'city' ||
+        this.mode === 'temple' ||
+        this.mode === 'temple_victory' ||
+        this.mode === 'boss');
+
+    this.riyuCompanionRig.root.visible = shouldShow;
+    if (!shouldShow) return;
+
+    if (this.ridingRiyu) {
+      // Positioned directly beneath Wyldfyre!
+      this.riyuCompanionRig.root.position.copy(this.playerPos);
+      this.riyuCompanionRig.root.rotation.y = this.playerYaw;
+      this.riyuCompanionRig.root.scale.setScalar(1.18);
+    } else {
+      // Cute floating companion following slightly behind/beside the ninja
+      this.riyuCompanionRig.root.scale.setScalar(0.88);
+      const targetPos = new THREE.Vector3(
+        this.playerPos.x - Math.cos(this.playerYaw) * 2.1,
+        this.playerPos.y + 1.45 + Math.sin(time * 3.5) * 0.25,
+        this.playerPos.z + Math.sin(this.playerYaw) * 2.1
+      );
+      this.riyuCompanionPos.lerp(targetPos, Math.min(1, dt * 6));
+      this.riyuCompanionRig.root.position.copy(this.riyuCompanionPos);
+      this.riyuCompanionRig.root.rotation.y = this.playerYaw;
+    }
+
+    this.riyuCompanionRig.wings.forEach((w, idx) => {
+      const side = idx === 0 ? -1 : 1;
+      w.rotation.z = side * Math.sin(time * (this.ridingRiyu ? 14 : 9)) * 0.42;
+    });
+    this.riyuCompanionRig.tail.rotation.y = Math.sin(time * 7) * 0.28;
   }
 
   private updatePlayerRisingDragon(dt: number, time: number): void {
@@ -3104,6 +3755,8 @@ export class GameEngine {
         this.hitBossesInArea(this.playerPos, 5.4, tickDmg, true);
       } else if (this.mode === 'city') {
         this.hitCityEnemiesInArea(this.playerPos, 5.4, tickDmg, true);
+      } else if (this.mode === 'temple') {
+        this.hitTempleEnemiesInArea(this.playerPos, 5.4, tickDmg, true);
       } else if (this.mode === 'dojo') {
         this.hitDojoTargetsInArea(this.playerPos, 5.4, tickDmg, true);
       }
@@ -3173,6 +3826,21 @@ export class GameEngine {
       completedAll: this.stats.cityMissionsCompleted >= CITY_MISSION_DEFS.length,
     };
 
+    const templeProgress: TempleProgressHud = {
+      stageName:
+        this.templeCheckpointIdx === 0
+          ? 'Tapınak Giriş Avlusu'
+          : this.templeCheckpointIdx === 1
+          ? 'Lazer & Çöken Köprü Parkuru'
+          : 'İç Tapınak Sunağı — Morro',
+      checkpointIndex: this.templeCheckpointIdx,
+      eliteOnisRemaining: this.templeEnemies.filter((e) => e.alive).length,
+      morroActive: Boolean(this.templeMorro && this.templeMorro.alive && this.playerPos.z < -61),
+      morroHp: this.templeMorro ? Math.ceil(this.templeMorro.hp) : 0,
+      morroMaxHp: this.templeMorro ? this.templeMorro.maxHp : 1550,
+      riyuRescued: this.riyuRescued,
+    };
+
     this.onHudUpdate({
       mode: this.mode,
       selectedCharacterId: this.selectedCharacterId,
@@ -3203,6 +3871,9 @@ export class GameEngine {
       endingStep: this.endingStep,
       cityMission,
       cityEndingStep: this.cityEndingStep,
+      templeProgress,
+      riyuRescued: this.riyuRescued,
+      ridingRiyu: this.ridingRiyu,
       stats: { ...this.stats },
       muted: this.audio.isMuted(),
       callouts: this.callouts.map(({ id, text, color, isBig }) => ({ id, text, color, isBig })),
@@ -3254,6 +3925,8 @@ export class GameEngine {
         this.cycleLloydForm();
       } else if (e.code === 'KeyF') {
         this.toggleSpecialForm();
+      } else if (e.code === 'KeyG') {
+        this.toggleMountRiyu();
       } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
         if (this.cooldowns.dash <= 0) this.performDashBurst();
       }

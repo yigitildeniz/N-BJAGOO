@@ -43,6 +43,17 @@ const INITIAL_HUD: HudState = {
     completedAll: false,
   },
   cityEndingStep: 'approaching',
+  templeProgress: {
+    stageName: 'Tapınak Giriş Avlusu',
+    checkpointIndex: 0,
+    eliteOnisRemaining: 4,
+    morroActive: false,
+    morroHp: 1550,
+    morroMaxHp: 1550,
+    riyuRescued: false,
+  },
+  riyuRescued: false,
+  ridingRiyu: false,
   stats: {
     elapsedSeconds: 0,
     bossesDefeated: 0,
@@ -100,7 +111,9 @@ export const App: React.FC = () => {
         hud.mode === 'boss' ||
         hud.mode === 'boss_victory' ||
         hud.mode === 'defeat' ||
-        hud.mode === 'city') && (
+        hud.mode === 'city' ||
+        hud.mode === 'temple' ||
+        hud.mode === 'temple_victory') && (
         <GameHUD
           hud={hud}
           showTouchControls={showTouchControls}
@@ -116,6 +129,9 @@ export const App: React.FC = () => {
           onSelectLloydForm={(form) => engineRef.current?.setLloydForm(form)}
           onToggleSpecialForm={() => engineRef.current?.toggleSpecialForm()}
           onSwitchCityCharacter={(id) => engineRef.current?.selectCharacter(id)}
+          onToggleMountRiyu={() => engineRef.current?.toggleMountRiyu()}
+          onEnterCity={() => engineRef.current?.enterNinjagoCity()}
+          onEnterTemple={() => engineRef.current?.enterOniTemple()}
           onJoystick={(x, y) => engineRef.current?.setJoystick(x, y)}
           onMelee={() => engineRef.current?.triggerMelee()}
           onElementBall={() => engineRef.current?.triggerElementBall()}
@@ -129,6 +145,7 @@ export const App: React.FC = () => {
         <EndingCutsceneUI
           hud={hud}
           onEnterCity={() => engineRef.current?.enterNinjagoCity()}
+          onEnterTemple={() => engineRef.current?.enterOniTemple()}
           onShowSummary={() => engineRef.current?.advanceEndingToSummary()}
           onPlayAgain={() => engineRef.current?.restartFullGame()}
         />

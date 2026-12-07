@@ -102,7 +102,8 @@ export type BossId =
   | 'forbidden_five'
   | 'lord_ras'
   | 'lord_garmadon'
-  | 'zilver';
+  | 'zilver'
+  | 'morro';
 
 export interface BossConfig {
   id: BossId;
@@ -135,7 +136,19 @@ export type GameMode =
   | 'defeat'
   | 'ending'
   | 'city'
-  | 'city_ending';
+  | 'city_ending'
+  | 'temple'
+  | 'temple_victory';
+
+export interface TempleProgressHud {
+  stageName: string;
+  checkpointIndex: number;
+  eliteOnisRemaining: number;
+  morroActive: boolean;
+  morroHp: number;
+  morroMaxHp: number;
+  riyuRescued: boolean;
+}
 
 export interface CityMissionHud {
   index: number;      // 0..3
@@ -204,6 +217,9 @@ export interface HudState {
   endingStep: 'shower' | 'wu_approach' | 'wu_dialogue' | 'summary';
   cityMission: CityMissionHud;
   cityEndingStep: 'approaching' | 'slowmo_leap' | 'flash' | 'credits';
+  templeProgress: TempleProgressHud;
+  riyuRescued: boolean;
+  ridingRiyu: boolean;
   stats: {
     elapsedSeconds: number;
     bossesDefeated: number;
