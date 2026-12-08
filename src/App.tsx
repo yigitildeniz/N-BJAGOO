@@ -52,8 +52,23 @@ const INITIAL_HUD: HudState = {
     morroMaxHp: 1550,
     riyuRescued: false,
   },
+  adminProgress: {
+    phase: 'wave1',
+    stageLabel: 'Dalga 1/2 — Yönetim Muhafızları',
+    objective: 'İmparatorluk Yönetim Muhafızlarını durdur!',
+    enemiesRemaining: 4,
+    bossName: null,
+    bossHp: 0,
+    bossMaxHp: 1,
+    cutsceneSpeaker: null,
+    cutsceneText: null,
+  },
   riyuRescued: false,
   ridingRiyu: false,
+  soraArinCaptured: false,
+  lloydUltimateAvailable: false,
+  lloydUltimateActive: false,
+  rasUnlocked: false,
   stats: {
     elapsedSeconds: 0,
     bossesDefeated: 0,
@@ -113,7 +128,9 @@ export const App: React.FC = () => {
         hud.mode === 'defeat' ||
         hud.mode === 'city' ||
         hud.mode === 'temple' ||
-        hud.mode === 'temple_victory') && (
+        hud.mode === 'temple_victory' ||
+        hud.mode === 'admin' ||
+        hud.mode === 'admin_victory') && (
         <GameHUD
           hud={hud}
           showTouchControls={showTouchControls}
@@ -132,6 +149,8 @@ export const App: React.FC = () => {
           onToggleMountRiyu={() => engineRef.current?.toggleMountRiyu()}
           onEnterCity={() => engineRef.current?.enterNinjagoCity()}
           onEnterTemple={() => engineRef.current?.enterOniTemple()}
+          onEnterAdmin={() => engineRef.current?.enterAdminHQ()}
+          onActivateLloydUltimate={() => engineRef.current?.activateLloydUltimate()}
           onJoystick={(x, y) => engineRef.current?.setJoystick(x, y)}
           onMelee={() => engineRef.current?.triggerMelee()}
           onElementBall={() => engineRef.current?.triggerElementBall()}

@@ -10,7 +10,8 @@ export type CharacterId =
   | 'wu'
   | 'sora'
   | 'arin'
-  | 'wyldfyre';
+  | 'wyldfyre'
+  | 'ras';
 
 export type LloydFormId = 'normal' | 'golden' | 'oni' | 'golden_oni';
 
@@ -26,7 +27,8 @@ export type WeaponType =
   | 'bo_staff'
   | 'tech_blade'
   | 'hook_katana'
-  | 'flame_gauntlets';
+  | 'flame_gauntlets'
+  | 'tiger_hammer_katana';
 
 export type HeadgearType =
   | 'ninja_hood'
@@ -35,7 +37,8 @@ export type HeadgearType =
   | 'arin_hood'
   | 'wild_hair'
   | 'oni_mask'
-  | 'golden_hood';
+  | 'golden_hood'
+  | 'tiger_headband';
 
 export interface CharacterConfig {
   id: CharacterId;
@@ -70,6 +73,7 @@ export interface CharacterConfig {
   isLloyd?: boolean;
   hasDragonForm?: boolean;
   hasSpiritForm?: boolean;
+  unlockable?: boolean;
 }
 
 export interface LloydFormConfig {
@@ -138,7 +142,30 @@ export type GameMode =
   | 'city'
   | 'city_ending'
   | 'temple'
-  | 'temple_victory';
+  | 'temple_victory'
+  | 'admin'
+  | 'admin_victory';
+
+export type AdminPhase =
+  | 'wave1'
+  | 'wave2'
+  | 'mech_cutscene'
+  | 'mech_boss'
+  | 'ras_cutscene'
+  | 'ras_boss'
+  | 'redemption_cutscene';
+
+export interface AdminProgressHud {
+  phase: AdminPhase;
+  stageLabel: string;
+  objective: string;
+  enemiesRemaining: number;
+  bossName: string | null;
+  bossHp: number;
+  bossMaxHp: number;
+  cutsceneSpeaker: string | null;
+  cutsceneText: string | null;
+}
 
 export interface TempleProgressHud {
   stageName: string;
@@ -218,8 +245,13 @@ export interface HudState {
   cityMission: CityMissionHud;
   cityEndingStep: 'approaching' | 'slowmo_leap' | 'flash' | 'credits';
   templeProgress: TempleProgressHud;
+  adminProgress: AdminProgressHud;
   riyuRescued: boolean;
   ridingRiyu: boolean;
+  soraArinCaptured: boolean;
+  lloydUltimateAvailable: boolean;
+  lloydUltimateActive: boolean;
+  rasUnlocked: boolean;
   stats: {
     elapsedSeconds: number;
     bossesDefeated: number;

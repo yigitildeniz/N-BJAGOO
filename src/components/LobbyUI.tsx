@@ -34,19 +34,20 @@ export const LobbyUI: React.FC<LobbyUIProps> = ({
   onStartBossRush,
   onToggleMute,
 }) => {
+  const visibleCharacters = CHARACTERS.filter((c) => !c.unlockable || hud.rasUnlocked);
   const activeChar = CHARACTER_MAP[hud.selectedCharacterId];
-  const currentIdx = CHARACTERS.findIndex((c) => c.id === hud.selectedCharacterId);
+  const currentIdx = visibleCharacters.findIndex((c) => c.id === hud.selectedCharacterId);
   const activeLloydForm = activeChar.isLloyd ? LLOYD_FORMS[hud.lloydForm] : null;
   const accentColor = activeLloydForm ? activeLloydForm.colors.aura : activeChar.colors.aura;
 
   const handlePrev = () => {
-    const nextIdx = (currentIdx - 1 + CHARACTERS.length) % CHARACTERS.length;
-    onSelectCharacter(CHARACTERS[nextIdx].id);
+    const nextIdx = (currentIdx - 1 + visibleCharacters.length) % visibleCharacters.length;
+    onSelectCharacter(visibleCharacters[nextIdx].id);
   };
 
   const handleNext = () => {
-    const nextIdx = (currentIdx + 1) % CHARACTERS.length;
-    onSelectCharacter(CHARACTERS[nextIdx].id);
+    const nextIdx = (currentIdx + 1) % visibleCharacters.length;
+    onSelectCharacter(visibleCharacters[nextIdx].id);
   };
 
   return (
@@ -248,7 +249,7 @@ export const LobbyUI: React.FC<LobbyUIProps> = ({
         </button>
 
         <div className="flex-1 flex items-center gap-2 overflow-x-auto custom-scroll pb-1 px-1">
-          {CHARACTERS.map((char, idx) => {
+          {visibleCharacters.map((char, idx) => {
             const selected = char.id === hud.selectedCharacterId;
             return (
               <button

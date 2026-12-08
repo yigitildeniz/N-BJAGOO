@@ -312,6 +312,23 @@ function buildWeapon(
       left.add(makeGauntlet());
       break;
     }
+    case 'tiger_hammer_katana': {
+      // Ninja Lord Ras: Golden Tiger Hammer in right hand + Golden Katana in left hand!
+      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.65, 7), matStandard('#451a03'));
+      handle.position.y = 0.45;
+      right.add(handle);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.46, 0.88), goldMat);
+      head.position.y = 1.32;
+      right.add(head);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.16, 0.92), bladeGlow);
+      stripe.position.y = 1.32;
+      right.add(stripe);
+      right.rotation.x = Math.PI / 2.25;
+
+      left = new THREE.Group();
+      left.add(makeKatana('#facc15', '#f59e0b', 1.35));
+      break;
+    }
   }
 
   return { right, left, spinParts };
@@ -320,11 +337,26 @@ function buildWeapon(
 export function createNinjaRig(
   character: CharacterConfig,
   lloydForm: LloydFormId = 'normal',
-  formOpts?: { dragonForm?: boolean; spiritForm?: boolean }
+  formOpts?: { dragonForm?: boolean; spiritForm?: boolean; ultimateMerged?: boolean }
 ): NinjaRig {
-  const activeLloyd = character.isLloyd ? LLOYD_FORMS[lloydForm] : null;
-  const colors = activeLloyd ? activeLloyd.colors : character.colors;
-  const isDragonForm = Boolean(formOpts?.dragonForm && character.hasDragonForm);
+  const isUltimateMerged = Boolean(formOpts?.ultimateMerged && character.isLloyd);
+  const activeLloyd = character.isLloyd ? LLOYD_FORMS[isUltimateMerged ? 'golden_oni' : lloydForm] : null;
+  const colors = isUltimateMerged
+    ? {
+        primary: '#f59e0b',
+        secondary: '#a855f7',
+        skin: '#fde047',
+        eyes: '#ffffff',
+        aura: '#facc15',
+        auraSecondary: '#c026d3',
+        weapon: '#fef08a',
+        dragonPrimary: '#f59e0b',
+        dragonSecondary: '#a855f7',
+      }
+    : activeLloyd
+    ? activeLloyd.colors
+    : character.colors;
+  const isDragonForm = Boolean((formOpts?.dragonForm && character.hasDragonForm) || isUltimateMerged);
   const isSpiritForm = Boolean(formOpts?.spiritForm && character.hasSpiritForm);
 
   const root = new THREE.Group();
@@ -522,6 +554,25 @@ export function createNinjaRig(
       spike.rotation.z = -Math.cos(ang) * 0.7;
       spike.rotation.x = Math.sin(ang) * 0.7;
       headGroup.add(spike);
+    }
+  } else if (character.headgear === 'tiger_headband') {
+    // Ninja Lord Ras: Tiger snout, ears, stripes & heroic golden ninja headband!
+    const snout = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.18, 0.24), matStandard('#fef3c7'));
+    snout.position.set(0, -0.07, 0.3);
+    headGroup.add(snout);
+    const headband = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.11, 10), secondaryMat);
+    headband.position.y = 0.17;
+    headGroup.add(headband);
+    const emblem = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), matGlow('#fde047', 1.8));
+    emblem.position.set(0, 0.17, 0.32);
+    headGroup.add(emblem);
+    for (const s of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.15, 0.1), matStandard('#1c1917'));
+      ear.position.set(s * 0.22, 0.3, 0);
+      headGroup.add(ear);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.05, 0.3), matStandard('#09090b'));
+      stripe.position.set(s * 0.2, 0.04, 0.06);
+      headGroup.add(stripe);
     }
   } else {
     // Classic Ninjago Ninja Hood (including Arin hood ears & Lloyd Oni Horns!)
@@ -924,11 +975,11 @@ export function createBossRig(bossId: BossId, variantIndex = 0): BossRig {
     accentHex = variantIndex === 0 ? '#fb7185' : variantIndex === 1 ? '#e879f9' : '#fde047';
     eyeHex = accentHex;
   } else if (bossId === 'lord_ras') {
-    scale = 1.52;
-    primaryHex = '#1c1917';
+    scale = variantIndex === 1 ? 1.78 : 1.52;
+    primaryHex = variantIndex === 1 ? '#2e1065' : '#1c1917';
     secondaryHex = '#f59e0b';
-    accentHex = '#fbbf24';
-    eyeHex = '#facc15';
+    accentHex = variantIndex === 1 ? '#e879f9' : '#fbbf24';
+    eyeHex = variantIndex === 1 ? '#f43f5e' : '#facc15';
   } else if (bossId === 'lord_garmadon') {
     scale = 1.55;
     primaryHex = '#09090b';
@@ -1527,4 +1578,250 @@ export function createRiyuRig(): RiyuRig {
 
   addCastShadow(bodyGroup);
   return { root, bodyGroup, wings, tail, mountPoint };
+}
+
+export function createAdminStaffRig(hasBlaster = false): BossRig {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const hitFlashMaterials: THREE.MeshStandardMaterial[] = [];
+  const track = (m: THREE.MeshStandardMaterial) => {
+    hitFlashMaterials.push(m);
+    return m;
+  };
+
+  const whiteArmor = track(matStandard('#f8fafc', { roughness: 0.3, metalness: 0.45 }));
+  const goldTrim = track(matStandard('#eab308', { roughness: 0.25, metalness: 0.8, emissive: '#a16207', emissiveIntensity: 0.2 }));
+  const cyanGlow = matGlow('#38bdf8', 1.9);
+
+  const makeLeg = (x: number) => {
+    const g = new THREE.Group();
+    g.position.set(x, 0.72, 0);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.65, 0.32), whiteArmor);
+    m.position.y = -0.32;
+    g.add(m);
+    return g;
+  };
+  const leftLeg = makeLeg(-0.2);
+  const rightLeg = makeLeg(0.2);
+  bodyGroup.add(leftLeg, rightLeg);
+
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.78, 0.44), whiteArmor);
+  torso.position.y = 1.18;
+  bodyGroup.add(torso);
+
+  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.28, 0.48), goldTrim);
+  chest.position.y = 1.24;
+  bodyGroup.add(chest);
+
+  const makeArm = (x: number) => {
+    const p = new THREE.Group();
+    p.position.set(x, 1.48, 0);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.58, 0.26), whiteArmor);
+    m.position.y = -0.26;
+    p.add(m);
+    const hand = new THREE.Group();
+    hand.position.set(0, -0.58, 0.1);
+    p.add(hand);
+    return { p, hand };
+  };
+  const leftArmObj = makeArm(-0.52);
+  const rightArmObj = makeArm(0.52);
+  bodyGroup.add(leftArmObj.p, rightArmObj.p);
+
+  if (hasBlaster) {
+    // Imperium Laser Blaster
+    const blaster = new THREE.Group();
+    const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.2, 0.78), goldTrim);
+    barrel.position.z = 0.35;
+    blaster.add(barrel);
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.11, 6, 6), cyanGlow);
+    tip.position.z = 0.78;
+    blaster.add(tip);
+    rightArmObj.hand.add(blaster);
+  } else {
+    // Energy Baton + Translucent Stun Shield
+    const baton = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.2, 6), cyanGlow);
+    baton.rotation.x = Math.PI / 2.2;
+    baton.position.z = 0.45;
+    rightArmObj.hand.add(baton);
+
+    const shield = new THREE.Mesh(
+      new THREE.BoxGeometry(0.12, 1.1, 0.78),
+      new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.52,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      })
+    );
+    shield.position.set(-0.18, 0.1, 0.28);
+    leftArmObj.hand.add(shield);
+  }
+
+  const headGroup = new THREE.Group();
+  headGroup.position.y = 1.85;
+  const helm = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.29, 0.48, 10), whiteArmor);
+  headGroup.add(helm);
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 0.14), cyanGlow);
+  visor.position.set(0, 0.04, 0.24);
+  headGroup.add(visor);
+  bodyGroup.add(headGroup);
+
+  const auraGeo = new THREE.RingGeometry(0.65, 0.9, 24);
+  auraGeo.rotateX(-Math.PI / 2);
+  const auraRing = new THREE.Mesh(
+    auraGeo,
+    new THREE.MeshBasicMaterial({ color: '#eab308', transparent: true, opacity: 0.45, side: THREE.DoubleSide })
+  );
+  auraRing.position.y = 0.06;
+  root.add(auraRing);
+
+  root.scale.setScalar(1.12);
+  addCastShadow(bodyGroup);
+  return {
+    root,
+    bodyGroup,
+    leftArm: leftArmObj.p,
+    rightArm: rightArmObj.p,
+    leftLeg,
+    rightLeg,
+    headGroup,
+    weaponPivot: rightArmObj.hand,
+    auraRing,
+    hitFlashMaterials,
+  };
+}
+
+export function createMegaMechRig(): BossRig {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const hitFlashMaterials: THREE.MeshStandardMaterial[] = [];
+  const track = (m: THREE.MeshStandardMaterial) => {
+    hitFlashMaterials.push(m);
+    return m;
+  };
+
+  const hullMat = track(matStandard('#f1f5f9', { roughness: 0.28, metalness: 0.6 }));
+  const goldMat = track(matStandard('#eab308', { roughness: 0.22, metalness: 0.85, emissive: '#b45309', emissiveIntensity: 0.3 }));
+  const darkJoint = track(matStandard('#1e293b', { roughness: 0.5, metalness: 0.5 }));
+  const plasmaGlow = matGlow('#38bdf8', 2.2);
+  const rocketGlow = matGlow('#f43f5e', 2.1);
+
+  // Massive Mech Legs
+  const makeMechLeg = (x: number) => {
+    const leg = new THREE.Group();
+    leg.position.set(x, 2.2, 0);
+    const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.35, 0.95), hullMat);
+    thigh.position.y = -0.65;
+    leg.add(thigh);
+    const shin = new THREE.Mesh(new THREE.BoxGeometry(0.98, 1.15, 1.15), goldMat);
+    shin.position.y = -1.65;
+    leg.add(shin);
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.35, 1.65), darkJoint);
+    foot.position.set(0, -2.05, 0.25);
+    leg.add(foot);
+    return leg;
+  };
+  const leftLeg = makeMechLeg(-1.05);
+  const rightLeg = makeMechLeg(1.05);
+  bodyGroup.add(leftLeg, rightLeg);
+
+  // Towering Mech Torso & Glowing Cockpit
+  const pelvis = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.65, 1.6), darkJoint);
+  pelvis.position.y = 2.35;
+  bodyGroup.add(pelvis);
+
+  const chest = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.35, 2.1), hullMat);
+  chest.position.y = 3.85;
+  bodyGroup.add(chest);
+
+  const goldArmor = new THREE.Mesh(new THREE.BoxGeometry(3.38, 0.85, 2.22), goldMat);
+  goldArmor.position.y = 4.65;
+  bodyGroup.add(goldArmor);
+
+  // Glowing Cyan Cockpit Window with Pilot Silhouette inside!
+  const cockpitGlass = new THREE.Mesh(
+    new THREE.BoxGeometry(1.5, 1.1, 0.45),
+    new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.72, toneMapped: false })
+  );
+  cockpitGlass.position.set(0, 3.9, 1.02);
+  bodyGroup.add(cockpitGlass);
+
+  // Shoulder-Mounted Rocket Pods!
+  for (const s of [-1, 1]) {
+    const pod = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.85, 1.25), darkJoint);
+    pod.position.set(s * 1.95, 5.25, -0.1);
+    bodyGroup.add(pod);
+    const warhead = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.3, 8), rocketGlow);
+    warhead.rotation.x = Math.PI / 2;
+    warhead.position.set(s * 1.95, 5.25, 0.58);
+    bodyGroup.add(warhead);
+  }
+
+  // Twin Heavy Plasma Cannon Arms!
+  const makeCannonArm = (x: number) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(x, 4.35, 0);
+    const shoulder = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.95, 1.1), goldMat);
+    pivot.add(shoulder);
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.72, 1.75, 0.82), hullMat);
+    arm.position.y = -1.1;
+    pivot.add(arm);
+    const cannon = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 1.65, 8), darkJoint);
+    cannon.rotation.x = Math.PI / 2;
+    cannon.position.set(0, -1.7, 0.78);
+    pivot.add(cannon);
+    const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 8), plasmaGlow);
+    muzzle.position.set(0, -1.7, 1.65);
+    pivot.add(muzzle);
+    return pivot;
+  };
+
+  const leftArm = makeCannonArm(-2.15);
+  const rightArm = makeCannonArm(2.15);
+  bodyGroup.add(leftArm, rightArm);
+
+  const headGroup = new THREE.Group();
+  headGroup.position.y = 5.35;
+  const mechHead = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.72, 1.05), goldMat);
+  headGroup.add(mechHead);
+  const mechVisor = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.24, 0.2), plasmaGlow);
+  mechVisor.position.set(0, 0.02, 0.52);
+  headGroup.add(mechVisor);
+  bodyGroup.add(headGroup);
+
+  const auraGeo = new THREE.RingGeometry(2.0, 2.75, 32);
+  auraGeo.rotateX(-Math.PI / 2);
+  const auraRing = new THREE.Mesh(
+    auraGeo,
+    new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.6,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    })
+  );
+  auraRing.position.y = 0.08;
+  root.add(auraRing);
+
+  addCastShadow(bodyGroup);
+  return {
+    root,
+    bodyGroup,
+    leftArm,
+    rightArm,
+    leftLeg,
+    rightLeg,
+    headGroup,
+    weaponPivot: rightArm,
+    auraRing,
+    hitFlashMaterials,
+  };
 }

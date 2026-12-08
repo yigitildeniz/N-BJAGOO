@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import {
+  AdminPhase,
+  AdminProgressHud,
   BossUnitHud,
   CharacterConfig,
   CharacterId,
@@ -17,9 +19,11 @@ import { AudioEngine } from './AudioEngine';
 import { ParticleSystem } from './ParticleSystem';
 import {
   BossRig,
+  createAdminStaffRig,
   createBossRig,
   createDragonRig,
   createEnergyVehicleRig,
+  createMegaMechRig,
   createNinjaRig,
   createRiyuRig,
   DragonRig,
@@ -29,6 +33,7 @@ import {
 import { BossArenaWorld, buildBossArenaWorld, buildDojoWorld, DojoWorld } from './EnvironmentBuilder';
 import { buildCityWorld, CityWorld } from './CityWorldBuilder';
 import { buildTempleWorld, TempleWorld } from './TempleWorldBuilder';
+import { AdminWorld, buildAdminWorld } from './AdminWorldBuilder';
 
 interface Projectile {
   mesh: THREE.Mesh;
@@ -114,6 +119,7 @@ export class GameEngine {
   private arenaWorld: BossArenaWorld;
   private cityWorld: CityWorld;
   private templeWorld: TempleWorld;
+  private adminWorld: AdminWorld;
 
   private rafId = 0;
   private lastTime = 0;
@@ -199,6 +205,18 @@ export class GameEngine {
   private ridingRiyu = false;
   private riyuCompanionRig: RiyuRig | null = null;
   private riyuCompanionPos = new THREE.Vector3(2, 1.8, 2);
+
+  // Act 4: Yönetim Merkezi (Imperium HQ), Mega Mech, Empowered Ras Twist & Lloyd Ultimate
+  private adminPhase: AdminPhase = 'wave1';
+  private adminEnemies: BossEntity[] = [];
+  private adminBoss: BossEntity | null = null;
+  private adminCutsceneTimer = 0;
+  private adminPilotRig: BossRig | null = null;
+  private adminRedemptionRasRig: NinjaRig | null = null;
+  private soraArinCaptured = false;
+  private lloydUltimateUsed = false;
+  private lloydUltimateActive = false;
+  private rasUnlocked = false;
 
   // Ending cutscene
   private endingGroup: THREE.Group | null = null;
@@ -300,6 +318,10 @@ export class GameEngine {
     this.templeWorld.group.visible = false;
     this.scene.add(this.templeWorld.group);
 
+    this.adminWorld = buildAdminWorld();
+    this.adminWorld.group.visible = false;
+    this.scene.add(this.adminWorld.group);
+
     this.riyuCompanionRig = createRiyuRig();
     this.riyuCompanionRig.root.visible = false;
     this.scene.add(this.riyuCompanionRig.root);
@@ -339,6 +361,9 @@ export class GameEngine {
 
   private computeMeleeDamage(): number {
     const ch = this.getActiveCharacter();
+    if (ch.isLloyd && this.lloydUltimateActive) {
+      return Math.round((ch.stats.attack + (this.upgrades.weaponLevel - 1) * 8) * 3.1);
+    }
     const lloydMult = ch.isLloyd ? LLOYD_FORMS[this.lloydForm].attackMultiplier : 1;
     const formMult = this.dragonFormActive ? 1.25 : this.spiritFormActive ? 1.2 : 1;
     return Math.round((ch.stats.attack + (this.upgrades.weaponLevel - 1) * 8) * lloydMult * formMult);
@@ -346,6 +371,9 @@ export class GameEngine {
 
   private computeElementDamage(): number {
     const ch = this.getActiveCharacter();
+    if (ch.isLloyd && this.lloydUltimateActive) {
+      return Math.round((ch.stats.element + (this.upgrades.elementLevel - 1) * 9) * 3.1);
+    }
     const lloydMult = ch.isLloyd ? LLOYD_FORMS[this.lloydForm].elementMultiplier : 1;
     const formMult = this.dragonFormActive ? 1.45 : this.spiritFormActive ? 1.3 : 1;
     return Math.round((ch.stats.element + (this.upgrades.elementLevel - 1) * 9) * lloydMult * formMult);
@@ -353,6 +381,9 @@ export class GameEngine {
 
   private computeMoveSpeed(): number {
     const ch = this.getActiveCharacter();
+    if (ch.isLloyd && this.lloydUltimateActive) {
+      return ch.stats.speed * 1.55 * (this.spinjitzuTimer > 0 ? 1.3 : 1);
+    }
     const lloydMult = ch.isLloyd ? LLOYD_FORMS[this.lloydForm].speedMultiplier : 1;
     const formMult = this.dragonFormActive ? 1.32 : this.spiritFormActive ? 1.15 : 1;
     const dragonUltMult = this.risingDragonTimer > 0 ? 1.85 : this.ridingRiyu ? 1.65 : 1;
@@ -366,10 +397,12 @@ export class GameEngine {
     const ch = this.getActiveCharacter();
     if (!ch.hasDragonForm) this.dragonFormActive = false;
     if (!ch.hasSpiritForm) this.spiritFormActive = false;
+    if (!ch.isLloyd) this.lloydUltimateActive = false;
 
     this.playerRig = createNinjaRig(ch, this.lloydForm, {
       dragonForm: this.dragonFormActive,
       spiritForm: this.spiritFormActive,
+      ultimateMerged: this.lloydUltimateActive,
     });
     this.playerRig.root.position.copy(this.playerPos);
     this.playerRig.root.rotation.y = this.playerYaw;
@@ -402,6 +435,16 @@ export class GameEngine {
     this.hemiLight.intensity = 1.0;
     this.dirLight.color.set('#e9d5ff');
     this.dirLight.intensity = 1.55;
+  }
+
+  private applyAdminAtmosphere(): void {
+    this.scene.background = new THREE.Color('#1e293b');
+    this.scene.fog = new THREE.FogExp2('#334155', 0.0085);
+    this.hemiLight.color.set('#ffffff');
+    this.hemiLight.groundColor.set('#b45309');
+    this.hemiLight.intensity = 1.25;
+    this.dirLight.color.set('#fef9c3');
+    this.dirLight.intensity = 2.0;
   }
 
   private applyDojoAtmosphere(goldenVictory = false): void {
@@ -459,7 +502,27 @@ export class GameEngine {
     this.clearBossEntities();
     this.clearCityEnemies();
     this.clearTempleEnemies();
+    this.clearAdminEntities();
     this.particles.clearTelegraphs();
+  }
+
+  private clearAdminEntities(): void {
+    for (const e of this.adminEnemies) {
+      this.scene.remove(e.rig.root);
+    }
+    this.adminEnemies = [];
+    if (this.adminBoss) {
+      this.scene.remove(this.adminBoss.rig.root);
+      this.adminBoss = null;
+    }
+    if (this.adminPilotRig) {
+      this.scene.remove(this.adminPilotRig.root);
+      this.adminPilotRig = null;
+    }
+    if (this.adminRedemptionRasRig) {
+      this.scene.remove(this.adminRedemptionRasRig.root);
+      this.adminRedemptionRasRig = null;
+    }
   }
 
   private clearTempleEnemies(): void {
@@ -529,11 +592,20 @@ export class GameEngine {
 
   public selectCharacter(id: CharacterId): void {
     this.audio.unlock();
+    if (this.soraArinCaptured && (id === 'sora' || id === 'arin')) {
+      this.addCallout('Sora ve Arin esir! Önce Güçlenmiş Lord Ras’ı yen!', '#c084fc', true);
+      return;
+    }
+    if (id === 'ras' && !this.rasUnlocked) {
+      this.addCallout('Ninja Lord Ras henüz açılmadı! 4. Bölümü tamamla!', '#facc15', true);
+      return;
+    }
     if (this.selectedCharacterId === id) return;
     this.selectedCharacterId = id;
     this.lloydForm = 'normal';
     this.dragonFormActive = false;
     this.spiritFormActive = false;
+    this.lloydUltimateActive = false;
     if (id !== 'wyldfyre' && this.ridingRiyu) {
       this.ridingRiyu = false;
     }
@@ -668,6 +740,7 @@ export class GameEngine {
     this.arenaWorld.group.visible = false;
     this.cityWorld.group.visible = false;
     this.templeWorld.group.visible = false;
+    this.adminWorld.group.visible = false;
     this.applyDojoAtmosphere(false);
     this.audio.setTrack('lobby');
 
@@ -703,7 +776,9 @@ export class GameEngine {
     this.arenaWorld.group.visible = false;
     this.cityWorld.group.visible = false;
     this.templeWorld.group.visible = false;
+    this.adminWorld.group.visible = false;
     this.ridingRiyu = false;
+    this.lloydUltimateActive = false;
     this.applyDojoAtmosphere(false);
     this.audio.setTrack('lobby');
 
@@ -729,6 +804,7 @@ export class GameEngine {
     this.arenaWorld.group.visible = false;
     this.cityWorld.group.visible = true;
     this.templeWorld.group.visible = false;
+    this.adminWorld.group.visible = false;
     this.applyCityAtmosphere();
     this.audio.setTrack('lobby');
 
@@ -833,6 +909,7 @@ export class GameEngine {
     this.arenaWorld.group.visible = false;
     this.cityWorld.group.visible = false;
     this.templeWorld.group.visible = true;
+    this.adminWorld.group.visible = false;
     this.templeWorld.resetBridges();
     this.templeWorld.riyuCageMesh.visible = !this.riyuRescued;
     this.templeWorld.cagedRiyu.root.visible = !this.riyuRescued;
@@ -945,6 +1022,246 @@ export class GameEngine {
     this.pushHudState();
   }
 
+  public enterAdminHQ(): void {
+    this.audio.unlock();
+    this.clearCombatObjects();
+    this.clearEndingStage();
+    this.particles.clearAll();
+
+    this.mode = 'admin';
+    this.dojoWorld.group.visible = false;
+    this.arenaWorld.group.visible = false;
+    this.cityWorld.group.visible = false;
+    this.templeWorld.group.visible = false;
+    this.adminWorld.group.visible = true;
+    this.adminWorld.setCaptivesVisible(false, false);
+    this.applyAdminAtmosphere();
+    this.audio.setTrack('boss');
+
+    this.soraArinCaptured = false;
+    this.lloydUltimateUsed = false;
+    this.lloydUltimateActive = false;
+
+    this.playerPos.set(0, 0, 18);
+    this.playerVel.set(0, 0, 0);
+    this.playerYaw = Math.PI;
+    this.playerGrounded = true;
+    this.playerMaxHp = this.computeMaxHp();
+    this.playerHp = this.playerMaxHp;
+    this.elementalEnergy = 100;
+    this.dragonCharge = 100;
+    this.lloydTransformEnergy = 100;
+    this.specialFormEnergy = 100;
+    this.spinjitzuTimer = 0;
+
+    this.rebuildPlayerRig();
+    if (this.playerRig) {
+      this.playerRig.root.visible = true;
+      this.playerRig.root.position.copy(this.playerPos);
+      this.playerRig.root.rotation.y = this.playerYaw;
+    }
+
+    this.spawnAdminWave(1);
+    this.addCallout('BÖLÜM 4: YÖNETİM MERKEZİ OPERASYONU!', '#facc15', true);
+    this.pushHudState();
+  }
+
+  public activateLloydUltimate(): void {
+    this.audio.unlock();
+    if (this.mode !== 'admin' || this.adminPhase !== 'ras_boss') return;
+    if (this.selectedCharacterId !== 'lloyd') {
+      this.addCallout('Bu nihai form sadece Lloyd için kullanılabilir!', '#facc15');
+      return;
+    }
+    if (this.lloydUltimateUsed || this.lloydUltimateActive) return;
+
+    this.lloydUltimateUsed = true;
+    this.lloydUltimateActive = true;
+    this.dragonFormActive = true;
+    this.lloydForm = 'golden_oni';
+    this.playerHp = this.playerMaxHp;
+    this.elementalEnergy = 100;
+    this.dragonCharge = 100;
+    this.invulnTimer = 2.0;
+
+    this.rebuildPlayerRig();
+    this.particles.spawnShockwave(this.playerPos, '#facc15', 1.0, 18.0, 0.85);
+    this.particles.spawnShockwave(this.playerPos, '#c026d3', 0.8, 13.5, 0.7);
+    this.particles.burst(
+      new THREE.Vector3(this.playerPos.x, this.playerPos.y + 1.8, this.playerPos.z),
+      '#facc15',
+      '#c026d3',
+      65,
+      15,
+      1.6,
+      7.5,
+      1.1
+    );
+    this.cameraShake = 0.7;
+    this.audio.playDragonRoar();
+    this.audio.playWuChime();
+    this.addCallout('LLOYD: TÜM FORMLARIN NİHAİ BİRLEŞİMİ!', '#fef08a', true);
+    this.pushHudState();
+  }
+
+  private spawnAdminWave(waveNum: 1 | 2): void {
+    this.clearAdminEntities();
+    this.adminPhase = waveNum === 1 ? 'wave1' : 'wave2';
+
+    const count = waveNum === 1 ? 4 : 5;
+    for (let i = 0; i < count; i++) {
+      const ang = ((i - (count - 1) / 2) * 0.45);
+      const pos = new THREE.Vector3(Math.sin(ang) * 14, 0, -8 - (i % 2) * 5);
+      const hasBlaster = i % 2 === 1;
+      const rig = createAdminStaffRig(hasBlaster);
+      rig.root.position.copy(pos);
+      this.scene.add(rig.root);
+
+      const hp = waveNum === 1 ? 185 : 245;
+      this.adminEnemies.push({
+        name: hasBlaster ? 'Yönetim Lazer Muhafızı' : 'Yönetim Kalkan Görevlisi',
+        rig,
+        pos,
+        vel: new THREE.Vector3(),
+        yaw: 0,
+        hp,
+        maxHp: hp,
+        alive: true,
+        attackTimer: 1.4 + i * 0.35,
+        actionState: 'chase',
+        actionTimer: 0,
+        dashDir: new THREE.Vector3(),
+        hitFlash: 0,
+        variantIndex: hasBlaster ? 1 : 0,
+        spinTicks: 0,
+        attackAnimTimer: 0,
+      });
+    }
+    this.addCallout(
+      waveNum === 1
+        ? 'DALGA 1: Yönetim Muhafızlarını Durdur!'
+        : 'DALGA 2: Kıdemli Yönetim Çalışanları Saldırıyor!',
+      '#38bdf8',
+      true
+    );
+    this.pushHudState();
+  }
+
+  private startMechCutscene(): void {
+    this.clearAdminEntities();
+    this.adminPhase = 'mech_cutscene';
+    this.adminCutsceneTimer = 0;
+    this.audio.playBossIntro();
+
+    // Towering Mega Mech Boss positioned on command pad
+    const mechRig = createMegaMechRig();
+    const mechPos = new THREE.Vector3(0, 0, -10);
+    mechRig.root.position.copy(mechPos);
+    this.scene.add(mechRig.root);
+
+    this.adminBoss = {
+      name: 'İmparatorluk Savaş Robotu (Mega Mech)',
+      rig: mechRig,
+      pos: mechPos,
+      vel: new THREE.Vector3(),
+      yaw: 0,
+      hp: 1650,
+      maxHp: 1650,
+      alive: true,
+      attackTimer: 2.0,
+      actionState: 'chase',
+      actionTimer: 0,
+      dashDir: new THREE.Vector3(),
+      hitFlash: 0,
+      variantIndex: 0,
+      spinTicks: 0,
+      attackAnimTimer: 0,
+    };
+
+    // Surviving Management Staff pilot leaping into cockpit!
+    this.adminPilotRig = createAdminStaffRig(false);
+    this.adminPilotRig.root.position.set(6, 0, -4);
+    this.scene.add(this.adminPilotRig.root);
+    this.pushHudState();
+  }
+
+  private startRasCaptureCutscene(): void {
+    this.clearAdminEntities();
+    this.adminPhase = 'ras_cutscene';
+    this.adminCutsceneTimer = 0;
+    this.soraArinCaptured = true;
+    this.adminWorld.setCaptivesVisible(true, false);
+    this.audio.playBossIntro();
+
+    // If player was playing Sora or Arin, switch them automatically to Lloyd for the decisive battle!
+    if (this.selectedCharacterId === 'sora' || this.selectedCharacterId === 'arin') {
+      this.selectedCharacterId = 'lloyd';
+      this.lloydForm = 'normal';
+      this.rebuildPlayerRig();
+    }
+
+    // Newly Empowered Glowing Lord Ras!
+    const rasRig = createBossRig('lord_ras', 1);
+    const rasPos = new THREE.Vector3(0, 0, -14);
+    rasRig.root.position.copy(rasPos);
+    this.scene.add(rasRig.root);
+
+    this.adminBoss = {
+      name: 'Güçlenmiş Lord Ras',
+      rig: rasRig,
+      pos: rasPos,
+      vel: new THREE.Vector3(),
+      yaw: 0,
+      hp: 2200,
+      maxHp: 2200,
+      alive: true,
+      attackTimer: 1.9,
+      actionState: 'chase',
+      actionTimer: 0,
+      dashDir: new THREE.Vector3(),
+      hitFlash: 0,
+      variantIndex: 1,
+      spinTicks: 0,
+      attackAnimTimer: 0,
+    };
+
+    this.particles.spawnShockwave(new THREE.Vector3(-6.5, 1.4, -21.5), '#a855f7', 0.8, 6.5, 0.7);
+    this.particles.spawnShockwave(new THREE.Vector3(6.5, 1.4, -21.5), '#a855f7', 0.8, 6.5, 0.7);
+    this.pushHudState();
+  }
+
+  private startRasRedemptionCutscene(): void {
+    this.clearAdminEntities();
+    this.particles.clearTelegraphs();
+    this.adminPhase = 'redemption_cutscene';
+    this.adminCutsceneTimer = 0;
+
+    // Free Sora & Arin!
+    this.soraArinCaptured = false;
+    this.adminWorld.setCaptivesVisible(false, true);
+    this.particles.burst(new THREE.Vector3(-6.5, 2.5, -21.5), '#38bdf8', '#facc15', 36, 10, 1.2, 5);
+    this.particles.burst(new THREE.Vector3(6.5, 2.5, -21.5), '#fb923c', '#facc15', 36, 10, 1.2, 5);
+
+    // Conclude Lloyd's one-time ultimate form heroically
+    if (this.lloydUltimateActive) {
+      this.lloydUltimateActive = false;
+      this.dragonFormActive = false;
+      this.lloydForm = 'normal';
+      this.rebuildPlayerRig();
+    }
+
+    // Unlock 13th Playable Ninja: Ninja Lord Ras!
+    this.rasUnlocked = true;
+    this.adminRedemptionRasRig = createNinjaRig(CHARACTER_MAP.ras);
+    this.adminRedemptionRasRig.root.position.set(0, 0, -8);
+    this.adminRedemptionRasRig.root.rotation.y = 0;
+    this.scene.add(this.adminRedemptionRasRig.root);
+
+    this.audio.setTrack('victory');
+    this.audio.playWuChime();
+    this.pushHudState();
+  }
+
   public startBossRush(stageIndex = 0): void {
     this.audio.unlock();
     this.clearCombatObjects();
@@ -960,6 +1277,7 @@ export class GameEngine {
     this.arenaWorld.group.visible = true;
     this.cityWorld.group.visible = false;
     this.templeWorld.group.visible = false;
+    this.adminWorld.group.visible = false;
     this.ridingRiyu = false;
     this.applyBossAtmosphere(this.currentBossIndex);
     this.audio.setTrack('boss');
@@ -1086,6 +1404,14 @@ export class GameEngine {
   }
 
   private isPlayableMode(): boolean {
+    if (this.mode === 'admin') {
+      return (
+        this.adminPhase === 'wave1' ||
+        this.adminPhase === 'wave2' ||
+        this.adminPhase === 'mech_boss' ||
+        this.adminPhase === 'ras_boss'
+      );
+    }
     return this.mode === 'dojo' || this.mode === 'boss' || this.mode === 'city' || this.mode === 'temple';
   }
 
@@ -1169,6 +1495,7 @@ export class GameEngine {
       if (this.mode === 'boss') this.hitBossesInArea(this.playerPos, 7.5, burstDmg, true);
       else if (this.mode === 'city') this.hitCityEnemiesInArea(this.playerPos, 7.5, burstDmg, true);
       else if (this.mode === 'temple') this.hitTempleEnemiesInArea(this.playerPos, 7.5, burstDmg, true);
+      else if (this.mode === 'admin') this.hitAdminEnemiesInArea(this.playerPos, 7.5, burstDmg, true);
       else if (this.mode === 'dojo') this.hitDojoTargetsInArea(this.playerPos, 7.5, burstDmg, true);
       return;
     }
@@ -1207,6 +1534,12 @@ export class GameEngine {
       this.hitCityEnemiesInArea(hitCenter, reach, dmg, this.meleeStep === 2);
     } else if (this.mode === 'temple') {
       this.hitTempleEnemiesInArea(hitCenter, reach, dmg, this.meleeStep === 2);
+    } else if (this.mode === 'admin') {
+      this.hitAdminEnemiesInArea(hitCenter, reach, dmg, this.meleeStep === 2 || this.lloydUltimateActive);
+    }
+    // Lloyd's Cosmic-Golden Ultimate Slash Wave!
+    if (this.lloydUltimateActive) {
+      this.particles.spawnSlashArc(this.playerPos, this.playerYaw, '#c026d3', 1.9, -tilt);
     }
   }
 
@@ -1478,6 +1811,22 @@ export class GameEngine {
           bestPos = this.templeMorro.pos;
         }
       }
+    } else if (this.mode === 'admin') {
+      for (const e of this.adminEnemies) {
+        if (!e.alive) continue;
+        const d = e.pos.distanceTo(this.playerPos);
+        if (d < bestDist) {
+          bestDist = d;
+          bestPos = e.pos;
+        }
+      }
+      if (this.adminBoss && this.adminBoss.alive) {
+        const d = this.adminBoss.pos.distanceTo(this.playerPos);
+        if (d < bestDist) {
+          bestDist = d;
+          bestPos = this.adminBoss.pos;
+        }
+      }
     } else if (this.mode === 'dojo') {
       for (const dm of this.dojoWorld.dummies) {
         const d = dm.pos.distanceTo(this.playerPos);
@@ -1663,7 +2012,7 @@ export class GameEngine {
   }
 
   private damagePlayer(amount: number, drainEnergy = false): void {
-    if (this.mode !== 'boss' && this.mode !== 'city' && this.mode !== 'temple') return;
+    if (this.mode !== 'boss' && this.mode !== 'city' && this.mode !== 'temple' && this.mode !== 'admin') return;
 
     // USTA WU SPIRIT FORM: 100% immune to all enemy damage!
     if (this.spiritFormActive) {
@@ -1723,6 +2072,13 @@ export class GameEngine {
         this.playerVel.set(0, 0, 0);
         this.invulnTimer = 1.5;
         this.addCallout('Tapınak Kontrol Noktasında Toparlandın!', '#c084fc', true);
+        this.pushHudState();
+      } else if (this.mode === 'admin') {
+        // Quick recovery in Imperium HQ Command Arena
+        this.playerHp = this.playerMaxHp;
+        this.playerPos.set(0, 0, 18);
+        this.invulnTimer = 1.6;
+        this.addCallout('Yönetim Merkezi Girişinde Toparlandın!', '#facc15', true);
         this.pushHudState();
       } else {
         this.mode = 'defeat';
@@ -2873,7 +3229,7 @@ export class GameEngine {
         this.mode = 'boss';
         this.pushHudState();
       }
-    } else if (this.mode === 'dojo' || this.mode === 'boss' || this.mode === 'city' || this.mode === 'temple') {
+    } else if (this.mode === 'dojo' || this.mode === 'boss' || this.mode === 'city' || this.mode === 'temple' || this.mode === 'admin') {
       this.stats.elapsedSeconds += dt;
       if (this.mode === 'dojo') {
         this.dojoWorld.update(dt, time, true);
@@ -2885,18 +3241,25 @@ export class GameEngine {
         this.updateCityMode(dt, time);
       } else if (this.mode === 'temple') {
         this.updateTempleMode(dt, time);
+      } else if (this.mode === 'admin') {
+        this.updateAdminMode(dt, time);
       }
 
-      this.updatePlayer(dt, time);
-      this.updateProjectiles(dt);
-      this.updateMeteors(dt);
-      this.updatePlayerRisingDragon(dt, time);
-      this.updateRiyuCompanion(dt, time);
-      this.updateGameplayCamera(dt);
+      if (this.isPlayableMode()) {
+        this.updatePlayer(dt, time);
+        this.updateProjectiles(dt);
+        this.updateMeteors(dt);
+        this.updatePlayerRisingDragon(dt, time);
+        this.updateRiyuCompanion(dt, time);
+        this.updateGameplayCamera(dt);
+      }
     } else {
-      // boss_victory / defeat / temple_victory
+      // boss_victory / defeat / temple_victory / admin_victory
       if (this.mode === 'temple_victory') {
         this.templeWorld.update(dt, time, this.playerPos);
+        this.updateRiyuCompanion(dt, time);
+      } else if (this.mode === 'admin_victory') {
+        this.adminWorld.update(dt, time);
         this.updateRiyuCompanion(dt, time);
       } else {
         this.arenaWorld.update(dt, time);
@@ -3018,7 +3381,7 @@ export class GameEngine {
     this.dragonCharge = Math.min(100, this.dragonCharge + (2.5 + (this.upgrades.elementLevel - 1) * 0.6) * dt);
 
     // Lloyd Transformation Energy Meter
-    if (this.getActiveCharacter().isLloyd) {
+    if (this.getActiveCharacter().isLloyd && !this.lloydUltimateActive) {
       const activeCfg = LLOYD_FORMS[this.lloydForm];
       if (activeCfg.drainPerSecond > 0) {
         this.lloydTransformEnergy = Math.max(0, this.lloydTransformEnergy - activeCfg.drainPerSecond * dt);
@@ -3033,7 +3396,7 @@ export class GameEngine {
     }
 
     // Dragon Form & Usta Wu Spirit Form Energy Meter
-    if (this.dragonFormActive || this.spiritFormActive) {
+    if ((this.dragonFormActive || this.spiritFormActive) && !this.lloydUltimateActive) {
       const drain = this.spiritFormActive ? 7.2 : 5.8;
       this.specialFormEnergy = Math.max(0, this.specialFormEnergy - drain * dt);
       if (this.specialFormEnergy <= 0) {
@@ -3158,13 +3521,16 @@ export class GameEngine {
       }
     }
 
-    // Keep inside Dojo, Arena, City, or Oni Temple bounds
+    // Keep inside Dojo, Arena, City, Oni Temple, or Yönetim Merkezi bounds
     if (this.mode === 'city') {
       this.playerPos.x = THREE.MathUtils.clamp(this.playerPos.x, -30, 30);
       this.playerPos.z = THREE.MathUtils.clamp(this.playerPos.z, -29, 29);
     } else if (this.mode === 'temple') {
       this.playerPos.x = THREE.MathUtils.clamp(this.playerPos.x, -16.5, 16.5);
       this.playerPos.z = THREE.MathUtils.clamp(this.playerPos.z, -90, 12);
+    } else if (this.mode === 'admin') {
+      this.playerPos.x = THREE.MathUtils.clamp(this.playerPos.x, -24, 24);
+      this.playerPos.z = THREE.MathUtils.clamp(this.playerPos.z, -16.5, 24.5);
     } else {
       const maxRadius = this.mode === 'dojo' ? 18.2 : 22.4;
       this.clampToArena(this.playerPos, maxRadius);
@@ -3213,6 +3579,8 @@ export class GameEngine {
           this.hitCityEnemiesInArea(this.playerPos, 3.8, spinDmg, false);
         } else if (this.mode === 'temple') {
           this.hitTempleEnemiesInArea(this.playerPos, 3.8, spinDmg, false);
+        } else if (this.mode === 'admin') {
+          this.hitAdminEnemiesInArea(this.playerPos, 3.8, spinDmg, false);
         }
       }
     } else if (this.playerRig) {
@@ -3368,6 +3736,26 @@ export class GameEngine {
               remove = true;
             }
           }
+        } else if (this.mode === 'admin') {
+          for (const e of this.adminEnemies) {
+            if (!e.alive) continue;
+            const d = Math.hypot(e.pos.x - p.pos.x, e.pos.z - p.pos.z);
+            if (d < p.radius + 1.2) {
+              this.damageAdminUnit(e, p.damage, p.deflected, false);
+              this.particles.burst(p.pos, p.color, p.secondaryColor, 16, 8, 1.0, 3);
+              remove = true;
+              break;
+            }
+          }
+          if (!remove && this.adminBoss && this.adminBoss.alive) {
+            const hitRad = this.adminPhase === 'mech_boss' ? 2.6 : 1.7;
+            const d = Math.hypot(this.adminBoss.pos.x - p.pos.x, this.adminBoss.pos.z - p.pos.z);
+            if (d < p.radius + hitRad) {
+              this.damageAdminUnit(this.adminBoss, p.damage, p.deflected, true);
+              this.particles.burst(p.pos, p.color, p.secondaryColor, 18, 8, 1.1, 3);
+              remove = true;
+            }
+          }
         } else if (this.mode === 'dojo') {
           for (const t of this.dojoWorld.targets) {
             if (!t.active) continue;
@@ -3472,6 +3860,22 @@ export class GameEngine {
           best = this.templeMorro.pos;
         }
       }
+    } else if (this.mode === 'admin') {
+      for (const e of this.adminEnemies) {
+        if (!e.alive) continue;
+        const d = e.pos.distanceTo(fromPos);
+        if (d < bestDist) {
+          bestDist = d;
+          best = e.pos;
+        }
+      }
+      if (this.adminBoss && this.adminBoss.alive) {
+        const d = this.adminBoss.pos.distanceTo(fromPos);
+        if (d < bestDist) {
+          bestDist = d;
+          best = this.adminBoss.pos;
+        }
+      }
     } else if (this.mode === 'dojo') {
       for (const t of this.dojoWorld.targets) {
         if (!t.active) continue;
@@ -3510,6 +3914,295 @@ export class GameEngine {
           });
         }
       }
+    }
+  }
+
+  private hitAdminEnemiesInArea(center: THREE.Vector3, radius: number, damage: number, heavy: boolean): void {
+    for (const e of this.adminEnemies) {
+      if (!e.alive) continue;
+      if (Math.hypot(e.pos.x - center.x, e.pos.z - center.z) <= radius + 1.2) {
+        this.damageAdminUnit(e, damage, heavy, false);
+      }
+    }
+    if (this.adminBoss && this.adminBoss.alive) {
+      const hitRad = this.adminPhase === 'mech_boss' ? 2.6 : 1.7;
+      if (Math.hypot(this.adminBoss.pos.x - center.x, this.adminBoss.pos.z - center.z) <= radius + hitRad) {
+        this.damageAdminUnit(this.adminBoss, damage, heavy, true);
+      }
+    }
+  }
+
+  private damageAdminUnit(unit: BossEntity, amount: number, heavy: boolean, isBoss: boolean): void {
+    if (!unit.alive) return;
+    unit.hp = Math.max(0, unit.hp - amount);
+    unit.hitFlash = 0.16;
+
+    this.comboCount += 1;
+    this.comboResetTimer = 3.2;
+    if (this.comboCount > this.stats.maxCombo) this.stats.maxCombo = this.comboCount;
+    this.dragonCharge = Math.min(100, this.dragonCharge + (heavy ? 12 : 6));
+    this.elementalEnergy = Math.min(100, this.elementalEnergy + 6);
+
+    const colors = this.getActiveColors();
+    this.particles.burst(
+      new THREE.Vector3(unit.pos.x, isBoss ? 2.4 : 1.5, unit.pos.z),
+      this.lloydUltimateActive ? '#facc15' : colors.aura,
+      this.lloydUltimateActive ? '#c026d3' : '#ffffff',
+      heavy ? 24 : 12,
+      heavy ? 9.5 : 6.5,
+      heavy ? 1.2 : 0.9,
+      3.5
+    );
+    this.audio.playHit(heavy);
+
+    if (unit.hp <= 0) {
+      unit.alive = false;
+      this.scene.remove(unit.rig.root);
+      this.particles.burst(new THREE.Vector3(unit.pos.x, 2.0, unit.pos.z), '#facc15', '#38bdf8', 48, 12, 1.4, 6, 0.95);
+      this.particles.spawnShockwave(unit.pos, '#facc15', 1.0, 11.5, 0.65);
+
+      if (!isBoss) {
+        this.upgrades.chiPoints += 25;
+        const aliveLeft = this.adminEnemies.some((e) => e.alive);
+        if (!aliveLeft) {
+          if (this.adminPhase === 'wave1') {
+            this.spawnAdminWave(2);
+          } else if (this.adminPhase === 'wave2') {
+            this.startMechCutscene();
+          }
+        }
+      } else if (this.adminPhase === 'mech_boss') {
+        this.upgrades.chiPoints += 80;
+        this.addCallout('DEV SAVAŞ ROBOTU PATLADI!', '#38bdf8', true);
+        this.startRasCaptureCutscene();
+      } else if (this.adminPhase === 'ras_boss') {
+        this.upgrades.chiPoints += 150;
+        this.addCallout('GÜÇLENMİŞ LORD RAS YENİLDİ! SORA & ARİN KURTULDU!', '#fef08a', true);
+        this.startRasRedemptionCutscene();
+      }
+      this.pushHudState();
+    }
+  }
+
+  private updateAdminMode(dt: number, time: number): void {
+    this.adminWorld.update(dt, time);
+
+    if (this.adminPhase === 'mech_cutscene') {
+      this.adminCutsceneTimer += dt;
+      const t = Math.min(1, this.adminCutsceneTimer / 3.0);
+      // Surviving staff leaps up into the Mega Mech cockpit!
+      if (this.adminPilotRig) {
+        this.adminPilotRig.root.position.set(
+          THREE.MathUtils.lerp(6, 0, t),
+          Math.sin(t * Math.PI) * 5.2 + t * 3.5,
+          THREE.MathUtils.lerp(-4, -9.8, t)
+        );
+        if (t > 0.85) this.adminPilotRig.root.visible = false;
+      }
+      this.camera.position.lerp(new THREE.Vector3(7, 5.5, 6), Math.min(1, dt * 3.5));
+      this.cameraTarget.lerp(new THREE.Vector3(0, 3.6, -10), Math.min(1, dt * 5));
+      this.camera.lookAt(this.cameraTarget);
+
+      if (this.adminCutsceneTimer >= 3.2) {
+        if (this.adminPilotRig) {
+          this.scene.remove(this.adminPilotRig.root);
+          this.adminPilotRig = null;
+        }
+        this.adminPhase = 'mech_boss';
+        this.addCallout('MİNİ-BOSS: İMPARATORLUK SAVAŞ ROBOTU!', '#38bdf8', true);
+        this.pushHudState();
+      }
+      return;
+    }
+
+    if (this.adminPhase === 'ras_cutscene') {
+      this.adminCutsceneTimer += dt;
+      const t = Math.min(1, this.adminCutsceneTimer / 3.8);
+      if (this.adminBoss) {
+        this.adminBoss.pos.z = THREE.MathUtils.lerp(-18, -10, t);
+        this.adminBoss.rig.root.position.copy(this.adminBoss.pos);
+        if (Math.random() < 0.65) {
+          this.particles.spawn({
+            pos: new THREE.Vector3(this.adminBoss.pos.x + (Math.random() - 0.5) * 2, 1.5, this.adminBoss.pos.z),
+            vel: new THREE.Vector3(0, 3, 0),
+            color: Math.random() > 0.5 ? '#f59e0b' : '#c026d3',
+            size: 1.0,
+            life: 0.5,
+            gravity: 0,
+          });
+        }
+      }
+      this.camera.position.lerp(new THREE.Vector3(Math.sin(t * 1.2) * 8, 5.2, 4), Math.min(1, dt * 3.5));
+      this.cameraTarget.lerp(new THREE.Vector3(0, 2.4, -15), Math.min(1, dt * 4));
+      this.camera.lookAt(this.cameraTarget);
+
+      if (this.adminCutsceneTimer >= 4.0) {
+        this.adminPhase = 'ras_boss';
+        this.addCallout('SORA & ARİN ESİR ALINDI! Lloyd ile Nihai Formu Aç!', '#facc15', true);
+        this.pushHudState();
+      }
+      return;
+    }
+
+    if (this.adminPhase === 'redemption_cutscene') {
+      this.adminCutsceneTimer += dt;
+      if (Math.random() < 0.7) {
+        this.particles.spawnGoldenShower(new THREE.Vector3(0, 0, -8), 14, 4);
+      }
+      if (this.adminRedemptionRasRig) {
+        this.adminRedemptionRasRig.root.position.z = THREE.MathUtils.lerp(-12, -4, Math.min(1, this.adminCutsceneTimer / 2.2));
+        this.adminRedemptionRasRig.rightArm.rotation.x = -0.9 + Math.sin(time * 3) * 0.08;
+      }
+      this.camera.position.lerp(new THREE.Vector3(0, 3.6, 5.5), Math.min(1, dt * 3.5));
+      this.cameraTarget.lerp(new THREE.Vector3(0, 1.8, -5), Math.min(1, dt * 4));
+      this.camera.lookAt(this.cameraTarget);
+
+      if (this.adminCutsceneTimer >= 4.2) {
+        this.mode = 'admin_victory';
+        this.pushHudState();
+      }
+      return;
+    }
+
+    // Active Combat in Yönetim Merkezi: Staff Waves
+    for (const enemy of this.adminEnemies) {
+      if (!enemy.alive) continue;
+      const toPlayer = new THREE.Vector3(this.playerPos.x - enemy.pos.x, 0, this.playerPos.z - enemy.pos.z);
+      const dist = toPlayer.length();
+      const dir = dist > 0.01 ? toPlayer.clone().divideScalar(dist) : new THREE.Vector3(0, 0, 1);
+
+      if (enemy.hitFlash > 0) {
+        enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
+        for (const m of enemy.rig.hitFlashMaterials) {
+          m.emissive.set(enemy.hitFlash > 0 ? '#ffffff' : '#a16207');
+          m.emissiveIntensity = enemy.hitFlash > 0 ? 1.2 : 0.15;
+        }
+      }
+
+      enemy.yaw = Math.atan2(dir.x, dir.z);
+      const prefDist = enemy.variantIndex === 1 ? 10.5 : 3.2;
+      if (dist > prefDist) {
+        enemy.pos.x += dir.x * 6.0 * dt;
+        enemy.pos.z += dir.z * 6.0 * dt;
+      }
+      enemy.attackTimer -= dt;
+      if (enemy.attackTimer <= 0) {
+        enemy.attackTimer = enemy.variantIndex === 1 ? 2.1 : 2.5;
+        if (enemy.variantIndex === 1) {
+          // Laser blaster shot (deflectable!)
+          this.spawnBossProjectile(
+            new THREE.Vector3(enemy.pos.x, 1.4, enemy.pos.z),
+            dir,
+            16.5,
+            16,
+            '#38bdf8'
+          );
+        } else if (dist < 4.5) {
+          this.damagePlayer(18);
+          this.particles.spawnShockwave(enemy.pos, '#38bdf8', 0.5, 4.0, 0.35);
+        }
+      }
+      enemy.rig.root.position.copy(enemy.pos);
+      enemy.rig.root.rotation.y = enemy.yaw;
+    }
+
+    // Active Admin Boss AI: Mega Mech OR Empowered Lord Ras
+    const boss = this.adminBoss;
+    if (boss && boss.alive) {
+      const toPlayer = new THREE.Vector3(this.playerPos.x - boss.pos.x, 0, this.playerPos.z - boss.pos.z);
+      const dist = toPlayer.length();
+      const dir = dist > 0.01 ? toPlayer.clone().divideScalar(dist) : new THREE.Vector3(0, 0, 1);
+
+      if (boss.hitFlash > 0) {
+        boss.hitFlash = Math.max(0, boss.hitFlash - dt);
+        for (const m of boss.rig.hitFlashMaterials) {
+          m.emissive.set(boss.hitFlash > 0 ? '#ffffff' : '#b45309');
+          m.emissiveIntensity = boss.hitFlash > 0 ? 1.2 : 0.25;
+        }
+      }
+
+      boss.yaw = Math.atan2(dir.x, dir.z);
+      const isMech = this.adminPhase === 'mech_boss';
+      const spd = isMech ? 4.4 : 7.8;
+      if (dist > (isMech ? 7.5 : 4.2)) {
+        boss.pos.x = THREE.MathUtils.clamp(boss.pos.x + dir.x * spd * dt, -20, 20);
+        boss.pos.z = THREE.MathUtils.clamp(boss.pos.z + dir.z * spd * dt, -15, 20);
+      }
+
+      boss.attackTimer -= dt;
+      if (boss.attackTimer <= 0) {
+        const roll = Math.random();
+        if (isMech) {
+          boss.attackTimer = 2.0;
+          if (roll < 0.38) {
+            // Twin Plasma Cannons (deflectable!)
+            this.setBossWarning('Savaş Robotu: Plazma Topları — Spinjitzu ile Saptır!');
+            for (const sp of [-0.25, -0.07, 0.07, 0.25]) {
+              const d = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), sp);
+              this.spawnBossProjectile(new THREE.Vector3(boss.pos.x, 3.0, boss.pos.z), d, 18, 24, '#38bdf8');
+            }
+          } else if (roll < 0.72) {
+            // Rocket Barrages onto marked danger circles!
+            this.setBossWarning('Savaş Robotu: Roket Yağmuru — Kaç!');
+            for (let r = 0; r < 4; r++) {
+              const target = new THREE.Vector3(
+                r === 0 ? this.playerPos.x : (Math.random() - 0.5) * 32,
+                0,
+                r === 0 ? this.playerPos.z : (Math.random() - 0.5) * 26
+              );
+              this.particles.addTelegraph(target, 4.2, '#f43f5e', 0.95 + r * 0.12, () => {
+                if (this.mode !== 'admin') return;
+                this.particles.spawnShockwave(target, '#fb923c', 0.8, 5.8, 0.45);
+                this.particles.burst(target, '#f43f5e', '#facc15', 26, 10, 1.3, 6);
+                this.audio.playHit(true);
+                if (Math.hypot(this.playerPos.x - target.x, this.playerPos.z - target.z) < 4.3 && this.playerPos.y < 2.2) {
+                  this.damagePlayer(26);
+                }
+              });
+            }
+          } else {
+            // Heavy Stomp Shockwave!
+            this.setBossWarning('Savaş Robotu: Dev Basma Şok Dalgası — Zıpla!');
+            const center = boss.pos.clone();
+            this.particles.addTelegraph(center, 12.5, '#facc15', 0.9, () => {
+              if (this.mode !== 'admin') return;
+              this.particles.spawnShockwave(center, '#facc15', 1.2, 15.0, 0.6);
+              this.cameraShake = 0.5;
+              this.audio.playHit(true);
+              if (Math.hypot(this.playerPos.x - center.x, this.playerPos.z - center.z) < 13.5 && this.playerPos.y < 1.6) {
+                this.damagePlayer(28);
+              }
+            });
+          }
+        } else {
+          // EMPOWERED LORD RAS!
+          boss.attackTimer = 1.85;
+          if (roll < 0.42) {
+            this.setBossWarning('Güçlenmiş Lord Ras: Altın-Mor Çekiç Şoku — Zıpla!');
+            const slamTarget = this.playerPos.clone();
+            this.particles.addTelegraph(slamTarget, 5.6, '#c026d3', 0.85, () => {
+              if (this.mode !== 'admin') return;
+              this.particles.spawnShockwave(slamTarget, '#facc15', 0.9, 8.5, 0.55);
+              this.particles.burst(slamTarget, '#f59e0b', '#c026d3', 28, 10, 1.3, 5.5);
+              this.cameraShake = 0.45;
+              this.audio.playHit(true);
+              if (Math.hypot(this.playerPos.x - slamTarget.x, this.playerPos.z - slamTarget.z) < 5.8 && this.playerPos.y < 2.0) {
+                this.damagePlayer(32);
+              }
+            });
+          } else {
+            this.setBossWarning('Güçlenmiş Lord Ras: Yıkıcı Kaplan Küreleri!');
+            for (const sp of [-0.36, -0.18, 0, 0.18, 0.36]) {
+              const d = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), sp);
+              this.spawnBossProjectile(new THREE.Vector3(boss.pos.x, 2.1, boss.pos.z), d, 18, 28, '#e879f9');
+            }
+          }
+        }
+      }
+
+      boss.rig.root.position.copy(boss.pos);
+      boss.rig.root.rotation.y = boss.yaw;
+      boss.rig.bodyGroup.position.y = Math.abs(Math.sin(time * 5)) * 0.1;
     }
   }
 
@@ -3684,6 +4377,8 @@ export class GameEngine {
         this.mode === 'city' ||
         this.mode === 'temple' ||
         this.mode === 'temple_victory' ||
+        this.mode === 'admin' ||
+        this.mode === 'admin_victory' ||
         this.mode === 'boss');
 
     this.riyuCompanionRig.root.visible = shouldShow;
@@ -3757,6 +4452,8 @@ export class GameEngine {
         this.hitCityEnemiesInArea(this.playerPos, 5.4, tickDmg, true);
       } else if (this.mode === 'temple') {
         this.hitTempleEnemiesInArea(this.playerPos, 5.4, tickDmg, true);
+      } else if (this.mode === 'admin') {
+        this.hitAdminEnemiesInArea(this.playerPos, 5.4, tickDmg, true);
       } else if (this.mode === 'dojo') {
         this.hitDojoTargetsInArea(this.playerPos, 5.4, tickDmg, true);
       }
@@ -3841,6 +4538,55 @@ export class GameEngine {
       riyuRescued: this.riyuRescued,
     };
 
+    const adminStageLabels: Record<AdminPhase, { label: string; obj: string; spk: string | null; txt: string | null }> = {
+      wave1: { label: 'Dalga 1/2 — Yönetim Muhafızları', obj: 'İmparatorluk Yönetim Muhafızlarını durdur!', spk: null, txt: null },
+      wave2: { label: 'Dalga 2/2 — Kıdemli Çalışanlar', obj: 'Kıdemli Yönetim Çalışanlarını temizle!', spk: null, txt: null },
+      mech_cutscene: {
+        label: 'İMPARATORLUK SAVAŞ ROBOTU',
+        obj: 'Dev Savaş Robotu devreye giriyor!',
+        spk: 'YÖNETİM ÇALIŞANI',
+        txt: '“Beni durduramayacaksınız! İmparatorluk Savaş Robotu tam güçte!”',
+      },
+      mech_boss: { label: 'Mini-Boss: Dev Robotlu Yönetim Çalışanı', obj: 'İmparatorluk Savaş Robotunu yok et!', spk: null, txt: null },
+      ras_cutscene: {
+        label: 'GÜÇLENMİŞ LORD RAS BASKINI!',
+        obj: 'Lord Ras, Sora ve Arin’i esir aldı!',
+        spk: 'GÜÇLENMİŞ LORD RAS',
+        txt: '“Sora ve Arin artık benim esirim! Beni durdurabilecek tek bir gücünüz bile yok!”',
+      },
+      ras_boss: {
+        label: 'Kritik Kurtarma Savaşı: Güçlenmiş Lord Ras',
+        obj: 'Lloyd’un Nihai Birleşim Formuyla Lord Ras’ı yen ve Sora ile Arin’i kurtar!',
+        spk: null,
+        txt: null,
+      },
+      redemption_cutscene: {
+        label: 'LORD RAS’IN AYDINLANMASI',
+        obj: 'Sora ve Arin kurtuldu! Lord Ras takıma katılıyor!',
+        spk: 'NİNJA LORD RAS',
+        txt: '“Karanlık yol beni kör etti... Artık gücümü Ninjago ve takımınız için kullanacağım!”',
+      },
+    };
+    const aMeta = adminStageLabels[this.adminPhase];
+    const adminProgress: AdminProgressHud = {
+      phase: this.adminPhase,
+      stageLabel: aMeta.label,
+      objective: aMeta.obj,
+      enemiesRemaining: this.adminEnemies.filter((e) => e.alive).length,
+      bossName: this.adminBoss && this.adminBoss.alive ? this.adminBoss.name : null,
+      bossHp: this.adminBoss ? Math.ceil(this.adminBoss.hp) : 0,
+      bossMaxHp: this.adminBoss ? this.adminBoss.maxHp : 1,
+      cutsceneSpeaker: aMeta.spk,
+      cutsceneText: aMeta.txt,
+    };
+
+    const lloydUltimateAvailable =
+      this.mode === 'admin' &&
+      this.adminPhase === 'ras_boss' &&
+      this.selectedCharacterId === 'lloyd' &&
+      !this.lloydUltimateUsed &&
+      !this.lloydUltimateActive;
+
     this.onHudUpdate({
       mode: this.mode,
       selectedCharacterId: this.selectedCharacterId,
@@ -3872,8 +4618,13 @@ export class GameEngine {
       cityMission,
       cityEndingStep: this.cityEndingStep,
       templeProgress,
+      adminProgress,
       riyuRescued: this.riyuRescued,
       ridingRiyu: this.ridingRiyu,
+      soraArinCaptured: this.soraArinCaptured,
+      lloydUltimateAvailable,
+      lloydUltimateActive: this.lloydUltimateActive,
+      rasUnlocked: this.rasUnlocked,
       stats: { ...this.stats },
       muted: this.audio.isMuted(),
       callouts: this.callouts.map(({ id, text, color, isBig }) => ({ id, text, color, isBig })),
@@ -3895,12 +4646,13 @@ export class GameEngine {
     this.keys.add(e.code);
 
     if (this.mode === 'lobby') {
+      const avail = CHARACTERS.filter((c) => !c.unlockable || this.rasUnlocked);
       if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
-        const idx = CHARACTERS.findIndex((c) => c.id === this.selectedCharacterId);
-        this.selectCharacter(CHARACTERS[(idx - 1 + CHARACTERS.length) % CHARACTERS.length].id);
+        const idx = avail.findIndex((c) => c.id === this.selectedCharacterId);
+        this.selectCharacter(avail[(idx - 1 + avail.length) % avail.length].id);
       } else if (e.code === 'ArrowRight' || e.code === 'KeyD') {
-        const idx = CHARACTERS.findIndex((c) => c.id === this.selectedCharacterId);
-        this.selectCharacter(CHARACTERS[(idx + 1) % CHARACTERS.length].id);
+        const idx = avail.findIndex((c) => c.id === this.selectedCharacterId);
+        this.selectCharacter(avail[(idx + 1) % avail.length].id);
       } else if (e.code === 'KeyQ' || e.code === 'KeyT') {
         this.cycleLloydForm();
       } else if (e.code === 'KeyF') {
@@ -3927,6 +4679,8 @@ export class GameEngine {
         this.toggleSpecialForm();
       } else if (e.code === 'KeyG') {
         this.toggleMountRiyu();
+      } else if (e.code === 'KeyX') {
+        this.activateLloydUltimate();
       } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
         if (this.cooldowns.dash <= 0) this.performDashBurst();
       }

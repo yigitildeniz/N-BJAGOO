@@ -432,6 +432,35 @@ export const CHARACTERS: CharacterConfig[] = [
     },
     stats: { hp: 235, attack: 30, element: 28, speed: 12.1 },
   },
+  {
+    id: 'ras',
+    name: 'Ninja Lord Ras',
+    title: 'Aydınlanmış Kaplan Ninjası',
+    elementName: 'Altın Kaplan Gücü',
+    badgeText: '13. NİNJA — KİLİDİ AÇILDI',
+    description:
+      'Karanlık yolunu terk edip ninja bandanasını takan güçlü Kaplan Klanı savaşçısı. Altın Çekiç & Katana komboları ve Yükselen Kaplan-Ejderhasıyla takımın yanında savaşır!',
+    weaponName: 'Altın Çekiç & Katana',
+    weaponType: 'tiger_hammer_katana',
+    elementBallName: 'Kaplan Altın Küresi',
+    spinjitzuName: 'Altın Kaplan Spinjitzusu',
+    dragonName: 'Yükselen Kaplan-Ejderha',
+    headgear: 'tiger_headband',
+    colors: {
+      primary: '#1c1917',
+      secondary: '#f59e0b',
+      skin: '#ea580c',
+      eyes: '#fde047',
+      aura: '#f59e0b',
+      auraSecondary: '#fef08a',
+      weapon: '#facc15',
+      dragonPrimary: '#d97706',
+      dragonSecondary: '#fef08a',
+    },
+    stats: { hp: 290, attack: 33, element: 29, speed: 12.0 },
+    hasDragonForm: true,
+    unlockable: true,
+  },
 ];
 
 export const CHARACTER_MAP: Record<CharacterId, CharacterConfig> = CHARACTERS.reduce(
