@@ -329,6 +329,59 @@ function buildWeapon(
       left.add(makeKatana('#facc15', '#f59e0b', 1.35));
       break;
     }
+    case 'cyber_data_blades': {
+      // Yiğit: Dual holographic digital cyber-blades & glowing matrix gauntlets!
+      const makeCyberBlade = () => {
+        const g = new THREE.Group();
+        const gauntlet = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.34, 0.3), matStandard('#0f172a', { metalness: 0.7 }));
+        g.add(gauntlet);
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.25, 0.22), bladeGlow);
+        blade.position.y = 0.78;
+        g.add(blade);
+        const dataBit = new THREE.Mesh(new THREE.OctahedronGeometry(0.12, 0), accentGlow);
+        dataBit.position.set(0, 1.48, 0);
+        g.add(dataBit);
+        spinParts.push(dataBit);
+        g.rotation.x = Math.PI / 2.25;
+        return g;
+      };
+      right.add(makeCyberBlade());
+      left = new THREE.Group();
+      left.add(makeCyberBlade());
+      break;
+    }
+    case 'plasma_spark_daggers': {
+      // Selçuk: Twin crackling plasma-spark daggers!
+      const makeSparkDagger = () => {
+        const g = new THREE.Group();
+        const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.28, 6), goldMat);
+        g.add(hilt);
+        const blade = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.95, 4), bladeGlow);
+        blade.position.y = 0.62;
+        g.add(blade);
+        const spark = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), accentGlow);
+        spark.position.y = 0.2;
+        g.add(spark);
+        spinParts.push(spark);
+        g.rotation.x = Math.PI / 2.2;
+        return g;
+      };
+      right.add(makeSparkDagger());
+      left = new THREE.Group();
+      left.add(makeSparkDagger());
+      break;
+    }
+    case 'storm_glaive': {
+      // Jayou: Glowing Storm Glaive!
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 2.2, 7), matStandard('#1e1b4b', { metalness: 0.6 }));
+      shaft.position.y = 0.35;
+      right.add(shaft);
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.95, 0.26), bladeGlow);
+      blade.position.set(0, 1.65, 0.04);
+      right.add(blade);
+      right.rotation.x = Math.PI / 2.3;
+      break;
+    }
   }
 
   return { right, left, spinParts };
@@ -1824,4 +1877,157 @@ export function createMegaMechRig(): BossRig {
     auraRing,
     hitFlashMaterials,
   };
+}
+
+export function createElementalMasterRig(
+  primaryHex: string,
+  secondaryHex: string,
+  accentHex: string,
+  scale = 1.18
+): BossRig {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  const hitFlashMaterials: THREE.MeshStandardMaterial[] = [];
+  const track = (m: THREE.MeshStandardMaterial) => {
+    hitFlashMaterials.push(m);
+    return m;
+  };
+
+  const primaryMat = track(matStandard(primaryHex, { roughness: 0.4, metalness: 0.3 }));
+  const secondaryMat = track(
+    matStandard(secondaryHex, { roughness: 0.28, metalness: 0.6, emissive: secondaryHex, emissiveIntensity: 0.25 })
+  );
+  const accentGlow = matGlow(accentHex, 1.8);
+  const skinMat = matStandard('#facc15', { roughness: 0.4 });
+
+  const makeLeg = (x: number) => {
+    const g = new THREE.Group();
+    g.position.set(x, 0.72, 0);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.64, 0.34), primaryMat);
+    m.position.y = -0.32;
+    g.add(m);
+    return g;
+  };
+  const leftLeg = makeLeg(-0.2);
+  const rightLeg = makeLeg(0.2);
+  bodyGroup.add(leftLeg, rightLeg);
+
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.8, 0.46), primaryMat);
+  torso.position.y = 1.2;
+  bodyGroup.add(torso);
+
+  const sash = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.22, 0.5), secondaryMat);
+  sash.position.y = 1.22;
+  sash.rotation.z = 0.4;
+  bodyGroup.add(sash);
+
+  const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), accentGlow);
+  core.position.set(0, 1.26, 0.26);
+  bodyGroup.add(core);
+
+  const makeArm = (x: number) => {
+    const p = new THREE.Group();
+    p.position.set(x, 1.48, 0);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.58, 0.26), primaryMat);
+    m.position.y = -0.26;
+    p.add(m);
+    const hand = new THREE.Group();
+    hand.position.set(0, -0.58, 0.1);
+    p.add(hand);
+    return { p, hand };
+  };
+  const leftArmObj = makeArm(-0.54);
+  const rightArmObj = makeArm(0.54);
+  bodyGroup.add(leftArmObj.p, rightArmObj.p);
+
+  // Glowing Elemental Blade
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.25, 0.16), accentGlow);
+  blade.position.y = 0.65;
+  const weaponGrp = new THREE.Group();
+  weaponGrp.add(blade);
+  weaponGrp.rotation.x = Math.PI / 2.2;
+  rightArmObj.hand.add(weaponGrp);
+
+  const headGroup = new THREE.Group();
+  headGroup.position.y = 1.88;
+  const headMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.29, 0.46, 10), skinMat);
+  headGroup.add(headMesh);
+  const headband = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.31, 0.14, 10), secondaryMat);
+  headband.position.y = 0.15;
+  headGroup.add(headband);
+  for (const s of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.06, 0.05), accentGlow);
+    eye.position.set(s * 0.1, 0.03, 0.28);
+    headGroup.add(eye);
+  }
+  bodyGroup.add(headGroup);
+
+  const auraGeo = new THREE.RingGeometry(0.68, 0.96, 24);
+  auraGeo.rotateX(-Math.PI / 2);
+  const auraRing = new THREE.Mesh(
+    auraGeo,
+    new THREE.MeshBasicMaterial({
+      color: accentHex,
+      transparent: true,
+      opacity: 0.55,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    })
+  );
+  auraRing.position.y = 0.06;
+  root.add(auraRing);
+
+  root.scale.setScalar(scale);
+  addCastShadow(bodyGroup);
+  return {
+    root,
+    bodyGroup,
+    leftArm: leftArmObj.p,
+    rightArm: rightArmObj.p,
+    leftLeg,
+    rightLeg,
+    headGroup,
+    weaponPivot: rightArmObj.hand,
+    auraRing,
+    hitFlashMaterials,
+  };
+}
+
+export function createUltimateZilverRig(): BossRig {
+  // Start from Zilver's base rig and upgrade to God-Like Nihai Yıkım Formu!
+  const base = createBossRig('zilver', 0);
+  base.root.scale.setScalar(2.35);
+
+  const cosmicWingMat = new THREE.MeshBasicMaterial({
+    color: '#c026d3',
+    transparent: true,
+    opacity: 0.75,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    toneMapped: false,
+  });
+  const crimsonMat = matGlow('#f43f5e', 2.4);
+
+  // Colossal Dark Cosmic Wings
+  for (const s of [-1, 1]) {
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.9, 0.08), cosmicWingMat);
+    wing.position.set(s * 1.65, 1.85, -0.55);
+    wing.rotation.z = s * 0.35;
+    base.bodyGroup.add(wing);
+
+    const lowerWing = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.6, 0.08), cosmicWingMat);
+    lowerWing.position.set(s * 1.25, 1.15, -0.55);
+    lowerWing.rotation.z = -s * 0.15;
+    base.bodyGroup.add(lowerWing);
+  }
+
+  // Outer Cosmic Destruction Halo
+  const outerHalo = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.09, 6, 24), crimsonMat);
+  outerHalo.position.set(0, 1.75, -0.55);
+  base.bodyGroup.add(outerHalo);
+
+  return base;
 }

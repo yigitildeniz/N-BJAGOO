@@ -11,7 +11,10 @@ export type CharacterId =
   | 'sora'
   | 'arin'
   | 'wyldfyre'
-  | 'ras';
+  | 'ras'
+  | 'yigit'
+  | 'selcuk'
+  | 'jayou';
 
 export type LloydFormId = 'normal' | 'golden' | 'oni' | 'golden_oni';
 
@@ -28,7 +31,10 @@ export type WeaponType =
   | 'tech_blade'
   | 'hook_katana'
   | 'flame_gauntlets'
-  | 'tiger_hammer_katana';
+  | 'tiger_hammer_katana'
+  | 'cyber_data_blades'
+  | 'plasma_spark_daggers'
+  | 'storm_glaive';
 
 export type HeadgearType =
   | 'ninja_hood'
@@ -144,7 +150,37 @@ export type GameMode =
   | 'temple'
   | 'temple_victory'
   | 'admin'
-  | 'admin_victory';
+  | 'admin_victory'
+  | 'tournament'
+  | 'tournament_victory';
+
+export type TournamentPhase =
+  | 'player_match'
+  | 'spectator_match'
+  | 'night_chaos'
+  | 'zilver_invasion'
+  | 'all_out_assault'
+  | 'spirit_bomb_finale';
+
+export interface TournamentProgressHud {
+  roundNumber: number;
+  totalRounds: number;
+  phase: TournamentPhase;
+  isNight: boolean;
+  title: string;
+  subtitle: string;
+  fighterAName: string;
+  fighterAHp: number;
+  fighterAMaxHp: number;
+  fighterBName: string;
+  fighterBHp: number;
+  fighterBMaxHp: number;
+  nightEnemiesRemaining: number;
+  cinematicSpectatorCam: boolean;
+  spiritBombCharge: number; // 0..100 during all_out_assault
+  spiritBombReady: boolean;
+  rubyAnnouncement: string | null;
+}
 
 export type AdminPhase =
   | 'wave1'
@@ -246,6 +282,7 @@ export interface HudState {
   cityEndingStep: 'approaching' | 'slowmo_leap' | 'flash' | 'credits';
   templeProgress: TempleProgressHud;
   adminProgress: AdminProgressHud;
+  tournamentProgress: TournamentProgressHud;
   riyuRescued: boolean;
   ridingRiyu: boolean;
   soraArinCaptured: boolean;

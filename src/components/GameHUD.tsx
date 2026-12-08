@@ -44,7 +44,12 @@ interface GameHUDProps {
   onEnterCity: () => void;
   onEnterTemple: () => void;
   onEnterAdmin: () => void;
+  onEnterTournament: () => void;
   onActivateLloydUltimate: () => void;
+  onToggleSpectatorCam: () => void;
+  onSkipSpectator: () => void;
+  onTriggerSpiritBomb: () => void;
+  onPlayAgain: () => void;
   onJoystick: (x: number, y: number) => void;
   onMelee: () => void;
   onElementBall: () => void;
@@ -72,7 +77,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onEnterCity,
   onEnterTemple,
   onEnterAdmin,
+  onEnterTournament,
   onActivateLloydUltimate,
+  onToggleSpectatorCam,
+  onSkipSpectator,
+  onTriggerSpiritBomb,
+  onPlayAgain,
   onJoystick,
   onMelee,
   onElementBall,
@@ -139,6 +149,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     ? 'Oni Tapınağı — 3. Perde'
                     : hud.mode === 'admin' || hud.mode === 'admin_victory'
                     ? 'Yönetim Merkezi — 4. Perde'
+                    : hud.mode === 'tournament' || hud.mode === 'tournament_victory'
+                    ? 'Elementler Turnuvası — 5. Perde'
                     : `Boss Savaşı ${hud.currentBossIndex + 1}/6`}
                 </div>
               </div>
@@ -382,6 +394,87 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         )}
 
+        {hud.mode === 'tournament' && (
+          <div className="hidden md:flex flex-col items-center gap-1.5 flex-1 max-w-xl mx-auto">
+            <div
+              className={`ninjago-panel rounded-2xl px-5 py-2.5 w-full ${
+                hud.tournamentProgress.isNight ? 'border-rose-500/70' : 'border-amber-400/60'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="font-epic font-black text-sm text-amber-200 truncate">
+                  {hud.tournamentProgress.title}
+                </span>
+                <span
+                  className={`text-[10px] font-black px-2 py-0.5 rounded-full shrink-0 ${
+                    hud.tournamentProgress.isNight
+                      ? 'bg-rose-600 text-white'
+                      : 'bg-sky-400 text-slate-950'
+                  }`}
+                >
+                  {hud.tournamentProgress.isNight ? '🌙 GECE KAOSU' : '☀ GÜNDÜZ'} • {hud.tournamentProgress.roundNumber}/{hud.tournamentProgress.totalRounds}
+                </span>
+              </div>
+
+              {hud.tournamentProgress.phase === 'spectator_match' ? (
+                <div className="grid grid-cols-2 gap-3 text-[11px]">
+                  <div>
+                    <div className="flex justify-between font-bold text-sky-300">
+                      <span>{hud.tournamentProgress.fighterAName}</span>
+                      <span>{hud.tournamentProgress.fighterAHp}</span>
+                    </div>
+                    <div className="h-2 bg-slate-800 rounded-full overflow-hidden mt-0.5">
+                      <div
+                        className="h-full bg-sky-400 transition-all"
+                        style={{
+                          width: `${Math.max(0, (hud.tournamentProgress.fighterAHp / Math.max(1, hud.tournamentProgress.fighterAMaxHp)) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <div className="flex justify-between font-bold text-rose-300">
+                      <span>{hud.tournamentProgress.fighterBName}</span>
+                      <span>{hud.tournamentProgress.fighterBHp}</span>
+                    </div>
+                    <div className="h-2 bg-slate-800 rounded-full overflow-hidden mt-0.5">
+                      <div
+                        className="h-full bg-rose-400 transition-all"
+                        style={{
+                          width: `${Math.max(0, (hud.tournamentProgress.fighterBHp / Math.max(1, hud.tournamentProgress.fighterBMaxHp)) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <div className="flex justify-between text-[11px] font-bold mb-0.5">
+                    <span className="text-rose-200">{hud.tournamentProgress.fighterBName}</span>
+                    <span className="text-amber-200">
+                      {hud.tournamentProgress.fighterBHp} / {hud.tournamentProgress.fighterBMaxHp}
+                    </span>
+                  </div>
+                  <div className="h-3 bg-slate-900 rounded-full overflow-hidden border border-white/15">
+                    <div
+                      className="h-full bg-gradient-to-r from-rose-600 via-fuchsia-500 to-amber-400 transition-all duration-150"
+                      style={{
+                        width: `${Math.max(0, (hud.tournamentProgress.fighterBHp / Math.max(1, hud.tournamentProgress.fighterBMaxHp)) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {hud.tournamentProgress.rubyAnnouncement && (
+              <div className="px-4 py-1 rounded-full bg-slate-950/85 border border-amber-400/45 text-[11px] font-bold text-amber-200 text-center">
+                {hud.tournamentProgress.rubyAnnouncement}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* TOP-RIGHT: CHI & QUICK ACTION BUTTONS */}
         <div className="pointer-events-auto flex flex-col items-end gap-2">
           <div className="flex items-center gap-1.5 flex-wrap justify-end">
@@ -390,13 +483,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               Chi: {hud.upgrades.chiPoints}
             </div>
 
-            {(hud.mode === 'city' || hud.mode === 'temple' || hud.mode === 'admin') && (
+            {(hud.mode === 'city' || hud.mode === 'temple' || hud.mode === 'admin' || hud.mode === 'tournament') && (
               <button
                 onClick={() => setCityRosterOpen((v) => !v)}
                 className="ninjago-panel rounded-xl px-3 py-2 text-xs font-extrabold text-sky-300 hover:bg-slate-800/90 border-sky-400/60 transition cursor-pointer flex items-center gap-1.5"
               >
                 <Users className="w-4 h-4" />
-                <span>Ninja Değiştir ({hud.rasUnlocked ? 13 : 12})</span>
+                <span>Ninja Değiştir ({hud.rasUnlocked ? 16 : 15})</span>
               </button>
             )}
 
@@ -599,8 +692,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
         {/* RIGHT PANEL: SPECIAL FORMS (DRAGON FORM / SPIRIT FORM / LLOYD 4 FORMS) & CITY QUICK-SWITCH */}
         <div className="pointer-events-auto flex flex-col items-end gap-2 self-start mt-1">
-          {/* City, Temple & Admin Quick-Switch Drawer */}
-          {(hud.mode === 'city' || hud.mode === 'temple' || hud.mode === 'admin') && cityRosterOpen && (
+          {/* City, Temple, Admin & Tournament Quick-Switch Drawer */}
+          {(hud.mode === 'city' || hud.mode === 'temple' || hud.mode === 'admin' || hud.mode === 'tournament') && cityRosterOpen && (
             <div className="ninjago-panel rounded-2xl p-2.5 w-60 sm:w-68 border-sky-400/55 animate-slide-up">
               <div className="flex items-center justify-between mb-2">
                 <span className="text-[11px] font-black text-sky-300 uppercase">Hızlı Ninja Değiştir</span>
@@ -673,10 +766,39 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </div>
           )}
 
+          {/* COMBINED ELEMENTAL SPIRIT BOMB BUTTON (During All-Out Assault vs Ultimate Zilver!) */}
+          {hud.mode === 'tournament' && hud.tournamentProgress.phase === 'all_out_assault' && (
+            <div className="ninjago-panel rounded-2xl p-3 w-56 sm:w-64 border-2 border-amber-300/85 shadow-xl space-y-2">
+              <div className="flex justify-between text-[10px] font-black text-amber-300">
+                <span>BİRLEŞİK ELEMENT ENERJİSİ</span>
+                <span>%{Math.floor(hud.tournamentProgress.spiritBombCharge)}</span>
+              </div>
+              <div className="h-2 bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-red-500 via-yellow-300 via-emerald-400 to-sky-400 transition-all"
+                  style={{ width: `${hud.tournamentProgress.spiritBombCharge}%` }}
+                />
+              </div>
+              <button
+                onClick={onTriggerSpiritBomb}
+                className={`w-full py-2.5 px-3 rounded-xl font-black text-xs transition cursor-pointer flex items-center justify-center gap-1.5 border ${
+                  hud.tournamentProgress.spiritBombReady
+                    ? 'bg-gradient-to-r from-amber-300 via-emerald-300 to-sky-300 text-slate-950 border-white shadow-lg animate-pulse'
+                    : 'bg-slate-900/85 text-slate-400 border-white/10'
+                }`}
+              >
+                <Sparkles className="w-4 h-4" />
+                {hud.tournamentProgress.spiritBombReady
+                  ? 'BİRLEŞİK ENERJİ TOPU! (X)'
+                  : 'Tüm Takımla Enerji Doldur...'}
+              </button>
+            </div>
+          )}
+
           {/* WYLDFYRE EXCLUSIVE BUTTON: "Riyu'nun Üstüne Bin" (ONLY visible for Wyldfyre after Riyu is rescued!) */}
           {hud.riyuRescued &&
             hud.selectedCharacterId === 'wyldfyre' &&
-            (hud.mode === 'dojo' || hud.mode === 'city' || hud.mode === 'temple' || hud.mode === 'boss' || hud.mode === 'admin') && (
+            (hud.mode === 'dojo' || hud.mode === 'city' || hud.mode === 'temple' || hud.mode === 'boss' || hud.mode === 'admin' || hud.mode === 'tournament') && (
               <div className="ninjago-panel rounded-2xl p-2.5 w-48 sm:w-54 border-sky-400/75 shadow-lg shadow-sky-500/20">
                 <div className="text-[10px] font-black text-sky-300 mb-1 flex items-center justify-between">
                   <span>WYLDFYRE &amp; RİYU (G)</span>
@@ -696,8 +818,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </div>
             )}
 
-          {/* Dragon Form (8 Ninjas) / Spirit Form (Usta Wu) Panel */}
-          {hasSpecialForm && (hud.mode === 'dojo' || hud.mode === 'boss' || hud.mode === 'city' || hud.mode === 'temple' || hud.mode === 'admin') && (
+          {/* Dragon Form (8+ Ninjas) / Spirit Form (Usta Wu) Panel */}
+          {hasSpecialForm && (hud.mode === 'dojo' || hud.mode === 'boss' || hud.mode === 'city' || hud.mode === 'temple' || hud.mode === 'admin' || hud.mode === 'tournament') && (
             <div className="ninjago-panel rounded-2xl p-2.5 w-48 sm:w-54 space-y-1.5 border-amber-400/55">
               <div className="flex items-center justify-between text-[10px] font-black text-amber-300">
                 <span>{activeChar.hasSpiritForm ? 'RUH FORMU (F)' : 'EJDERHA FORMU (F)'}</span>
@@ -734,7 +856,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           )}
 
           {/* Lloyd Special 4-Form Panel */}
-          {activeChar.isLloyd && (hud.mode === 'dojo' || hud.mode === 'boss' || hud.mode === 'city' || hud.mode === 'temple' || hud.mode === 'admin') && (
+          {activeChar.isLloyd && (hud.mode === 'dojo' || hud.mode === 'boss' || hud.mode === 'city' || hud.mode === 'temple' || hud.mode === 'admin' || hud.mode === 'tournament') && (
             <div className="ninjago-panel rounded-2xl p-2.5 w-48 sm:w-54 space-y-1.5 border-emerald-400/45">
               <div className="flex items-center justify-between text-[10px] font-black text-emerald-300">
                 <span>LLOYD FORMLARI (Q)</span>
@@ -771,8 +893,39 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       </div>
 
+      {/* SPECTATOR MODE BOTTOM BAR (Live AI vs AI Match!) */}
+      {hud.mode === 'tournament' && hud.tournamentProgress.phase === 'spectator_match' && (
+        <div className="pointer-events-auto mx-auto ninjago-panel rounded-2xl px-4 py-3 flex flex-wrap items-center justify-center gap-3 border-sky-400/60 mb-2">
+          <div className="text-xs font-extrabold text-sky-200">
+            👁 TRİBÜN İZLEME MODU: {hud.tournamentProgress.fighterAName} vs {hud.tournamentProgress.fighterBName}
+          </div>
+          <button
+            onClick={onToggleSpectatorCam}
+            className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 border border-sky-400/50 text-sky-200 cursor-pointer"
+          >
+            {hud.tournamentProgress.cinematicSpectatorCam ? 'Tribün Kamerası' : 'Sinematik Kamera'}
+          </button>
+          <button
+            onClick={onSkipSpectator}
+            className="px-4 py-2 rounded-xl text-xs font-black text-slate-950 bg-gradient-to-r from-amber-300 to-yellow-400 hover:brightness-110 cursor-pointer flex items-center gap-1.5"
+          >
+            Maçı Hızlandır / Sırama Geç
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* DESKTOP BOTTOM ACTION BAR (Center) + DEDICATED LARGE ERGONOMIC WEAPON COMBO BUTTON (Bottom-Right) */}
-      {(hud.mode === 'dojo' || hud.mode === 'boss' || hud.mode === 'city' || hud.mode === 'temple' || (hud.mode === 'admin' && !hud.adminProgress.cutsceneText)) && !showTouchControls && (
+      {(hud.mode === 'dojo' ||
+        hud.mode === 'boss' ||
+        hud.mode === 'city' ||
+        hud.mode === 'temple' ||
+        (hud.mode === 'admin' && !hud.adminProgress.cutsceneText) ||
+        (hud.mode === 'tournament' &&
+          (hud.tournamentProgress.phase === 'player_match' ||
+            hud.tournamentProgress.phase === 'night_chaos' ||
+            hud.tournamentProgress.phase === 'all_out_assault'))) &&
+        !showTouchControls && (
         <div className="relative flex items-end justify-center w-full pb-1">
           {/* Secondary Skills Centered Cleanly */}
           <div className="pointer-events-auto ninjago-panel rounded-2xl px-3 py-2 flex items-center gap-2 sm:gap-2.5">
@@ -825,7 +978,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       )}
 
       {/* MOBILE / TABLET ON-SCREEN TOUCH CONTROLS */}
-      {(hud.mode === 'dojo' || hud.mode === 'boss' || hud.mode === 'city' || hud.mode === 'temple' || (hud.mode === 'admin' && !hud.adminProgress.cutsceneText)) && showTouchControls && (
+      {(hud.mode === 'dojo' ||
+        hud.mode === 'boss' ||
+        hud.mode === 'city' ||
+        hud.mode === 'temple' ||
+        (hud.mode === 'admin' && !hud.adminProgress.cutsceneText) ||
+        (hud.mode === 'tournament' &&
+          (hud.tournamentProgress.phase === 'player_match' ||
+            hud.tournamentProgress.phase === 'night_chaos' ||
+            hud.tournamentProgress.phase === 'all_out_assault'))) &&
+        showTouchControls && (
         <MobileControls
           hud={hud}
           onJoystick={onJoystick}
@@ -934,36 +1096,110 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 Dojo, Ninjago Şehri, Oni Tapınağı ve Yönetim Merkezi’nde seninle!
               </p>
             </div>
+            <div className="rounded-xl bg-rose-950/70 border border-rose-400/60 p-3 text-center space-y-1">
+              <div className="text-[11px] font-black tracking-[0.22em] text-amber-300 uppercase">
+                BÖLÜM 5: RUBY’NİN BÜYÜK ELEMENTLER TURNUVASI
+              </div>
+              <div className="text-xs text-rose-100/90">
+                Yiğit (Bilişim), Selçuk (Kıvılcım), Jayou ve tüm Element Ustalarıyla dev turnuvaya katıl!
+              </div>
+            </div>
+            <button
+              onClick={onEnterTournament}
+              className="w-full py-3.5 px-5 rounded-2xl font-black text-base text-white bg-gradient-to-r from-rose-600 via-amber-500 to-yellow-400 hover:brightness-110 active:scale-95 transition shadow-xl cursor-pointer flex items-center justify-center gap-2"
+            >
+              <Sparkles className="w-5 h-5" />
+              Turnuvaya Git
+            </button>
             <button
               onClick={() => {
                 onSwitchCityCharacter('ras');
                 onEnterCity();
               }}
-              className="w-full py-3.5 px-5 rounded-2xl font-black text-base text-slate-950 bg-gradient-to-r from-amber-300 via-yellow-400 to-orange-400 hover:brightness-110 active:scale-95 transition shadow-xl cursor-pointer flex items-center justify-center gap-2"
+              className="w-full py-2.5 px-5 rounded-xl font-bold text-xs text-slate-950 bg-gradient-to-r from-amber-300 to-orange-400 hover:brightness-110 transition cursor-pointer flex items-center justify-center gap-2"
             >
-              <Swords className="w-5 h-5" />
-              Ninja Lord Ras ile Oyna (Ninjago Şehri)
+              <Swords className="w-4 h-4" />
+              Ninja Lord Ras ile Ninjago Şehri’nde Oyna
             </button>
             <div className="grid grid-cols-3 gap-2">
               <button
                 onClick={onEnterAdmin}
-                className="py-2.5 px-2 rounded-xl font-bold text-xs bg-slate-800 hover:bg-slate-700 border border-amber-400/40 text-amber-200 transition cursor-pointer"
+                className="py-2 px-2 rounded-xl font-bold text-xs bg-slate-800 hover:bg-slate-700 border border-amber-400/40 text-amber-200 transition cursor-pointer"
               >
                 Yönetim
               </button>
               <button
                 onClick={onEnterTemple}
-                className="py-2.5 px-2 rounded-xl font-bold text-xs bg-slate-800 hover:bg-slate-700 border border-purple-400/40 text-purple-200 transition cursor-pointer"
+                className="py-2 px-2 rounded-xl font-bold text-xs bg-slate-800 hover:bg-slate-700 border border-purple-400/40 text-purple-200 transition cursor-pointer"
               >
                 Tapınak
               </button>
               <button
                 onClick={onStartDojo}
-                className="py-2.5 px-2 rounded-xl font-bold text-xs bg-slate-800 hover:bg-slate-700 border border-emerald-400/40 text-emerald-200 transition cursor-pointer"
+                className="py-2 px-2 rounded-xl font-bold text-xs bg-slate-800 hover:bg-slate-700 border border-emerald-400/40 text-emerald-200 transition cursor-pointer"
               >
                 Dojo
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ACT 5 GRAND ULTIMATE VICTORY SCREEN (AFTER COMBINED ELEMENTAL SPIRIT BOMB!) */}
+      {hud.mode === 'tournament_victory' && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 pointer-events-auto z-50">
+          <div className="ninjago-panel rounded-3xl p-6 sm:p-8 max-w-xl w-full text-center space-y-4 border-2 border-amber-400/85 animate-slide-up shadow-2xl">
+            <div className="w-20 h-20 mx-auto rounded-3xl bg-gradient-to-br from-yellow-300 via-emerald-400 to-sky-400 flex items-center justify-center shadow-xl animate-float-slow">
+              <Sparkles className="w-11 h-11 text-slate-950" />
+            </div>
+            <div>
+              <div className="text-xs font-extrabold tracking-[0.3em] text-amber-300 uppercase">
+                BÖLÜM 5 TAMAMLANDI — EFSANEVİ FİNAL!
+              </div>
+              <h2 className="font-epic text-3xl sm:text-4xl font-black bg-gradient-to-r from-amber-200 via-emerald-300 to-sky-300 bg-clip-text text-transparent mt-1">
+                Nihai Zilver Yenildi!
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-200 mt-2 leading-relaxed">
+                Tüm Ninjalar ve Element Ustaları (Emir, Aras, <span className="font-bold text-emerald-300">Yiğit</span>,{' '}
+                <span className="font-bold text-amber-300">Selçuk</span>, Lloyd, Kai, Nya, Zane, Cole, Jay, Usta Wu,
+                Sora, Arin, Wyldfyre, Ninja Lord Ras ve <span className="font-bold text-indigo-300">Jayou</span>)
+                güçlerini birleştirerek <span className="font-bold text-yellow-300">Birleşik Element Enerji Topu</span>{' '}
+                ile Nihai Zilver’in zırhını parçaladı ve tüm diyarlara sonsuz barışı getirdi!
+              </p>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+              <button
+                onClick={onEnterTournament}
+                className="py-2.5 px-2 rounded-xl font-bold text-xs bg-rose-900/70 hover:bg-rose-800 border border-rose-400/50 text-rose-100 cursor-pointer"
+              >
+                Turnuva
+              </button>
+              <button
+                onClick={onEnterAdmin}
+                className="py-2.5 px-2 rounded-xl font-bold text-xs bg-slate-800 hover:bg-slate-700 border border-amber-400/40 text-amber-200 cursor-pointer"
+              >
+                Yönetim
+              </button>
+              <button
+                onClick={onEnterTemple}
+                className="py-2.5 px-2 rounded-xl font-bold text-xs bg-slate-800 hover:bg-slate-700 border border-purple-400/40 text-purple-200 cursor-pointer"
+              >
+                Tapınak
+              </button>
+              <button
+                onClick={onEnterCity}
+                className="py-2.5 px-2 rounded-xl font-bold text-xs bg-slate-800 hover:bg-slate-700 border border-sky-400/40 text-sky-200 cursor-pointer"
+              >
+                Şehir
+              </button>
+            </div>
+            <button
+              onClick={onPlayAgain}
+              className="w-full py-3.5 px-6 rounded-2xl font-black text-base text-slate-950 bg-gradient-to-r from-yellow-300 via-amber-400 to-emerald-300 hover:brightness-110 active:scale-95 transition shadow-xl cursor-pointer flex items-center justify-center gap-2"
+            >
+              <RotateCcw className="w-5 h-5" />
+              Tekrar Oyna
+            </button>
           </div>
         </div>
       )}

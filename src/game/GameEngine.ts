@@ -11,10 +11,13 @@ import {
   HudState,
   LloydFormId,
   TempleProgressHud,
+  TournamentPhase,
+  TournamentProgressHud,
   TrainingUpgrades,
 } from '../types/game';
 import { CHARACTER_MAP, CHARACTERS, LLOYD_FORM_ORDER, LLOYD_FORMS } from '../data/characters';
 import { BOSSES } from '../data/bosses';
+import { TOURNAMENT_ROUNDS } from '../data/tournament';
 import { AudioEngine } from './AudioEngine';
 import { ParticleSystem } from './ParticleSystem';
 import {
@@ -22,10 +25,12 @@ import {
   createAdminStaffRig,
   createBossRig,
   createDragonRig,
+  createElementalMasterRig,
   createEnergyVehicleRig,
   createMegaMechRig,
   createNinjaRig,
   createRiyuRig,
+  createUltimateZilverRig,
   DragonRig,
   NinjaRig,
   RiyuRig,
@@ -34,6 +39,7 @@ import { BossArenaWorld, buildBossArenaWorld, buildDojoWorld, DojoWorld } from '
 import { buildCityWorld, CityWorld } from './CityWorldBuilder';
 import { buildTempleWorld, TempleWorld } from './TempleWorldBuilder';
 import { AdminWorld, buildAdminWorld } from './AdminWorldBuilder';
+import { buildTournamentWorld, TournamentWorld } from './TournamentWorldBuilder';
 
 interface Projectile {
   mesh: THREE.Mesh;
@@ -120,6 +126,7 @@ export class GameEngine {
   private cityWorld: CityWorld;
   private templeWorld: TempleWorld;
   private adminWorld: AdminWorld;
+  private tournamentWorld: TournamentWorld;
 
   private rafId = 0;
   private lastTime = 0;
@@ -217,6 +224,18 @@ export class GameEngine {
   private lloydUltimateUsed = false;
   private lloydUltimateActive = false;
   private rasUnlocked = false;
+
+  // Act 5: Ruby's Elementler Turnuvası, Spectator Mode, Night Chaos & Ultimate Zilver Spirit Bomb
+  private tournamentRoundIdx = 0;
+  private tournamentPhase: TournamentPhase = 'player_match';
+  private tournamentEnemies: BossEntity[] = [];
+  private spectatorFighterA: BossEntity | null = null;
+  private spectatorFighterB: BossEntity | null = null;
+  private spectatorCinematicCam = false;
+  private allOutAllies: { rig: NinjaRig; pos: THREE.Vector3; color: string; shootTimer: number }[] = [];
+  private tournamentTimer = 0;
+  private spiritBombCharge = 0;
+  private rubyAnnouncement: string | null = null;
 
   // Ending cutscene
   private endingGroup: THREE.Group | null = null;
@@ -321,6 +340,10 @@ export class GameEngine {
     this.adminWorld = buildAdminWorld();
     this.adminWorld.group.visible = false;
     this.scene.add(this.adminWorld.group);
+
+    this.tournamentWorld = buildTournamentWorld();
+    this.tournamentWorld.group.visible = false;
+    this.scene.add(this.tournamentWorld.group);
 
     this.riyuCompanionRig = createRiyuRig();
     this.riyuCompanionRig.root.visible = false;
@@ -447,6 +470,27 @@ export class GameEngine {
     this.dirLight.intensity = 2.0;
   }
 
+  private applyTournamentAtmosphere(isNight: boolean): void {
+    this.tournamentWorld.setNightChaos(isNight);
+    if (isNight) {
+      this.scene.background = new THREE.Color('#090312');
+      this.scene.fog = new THREE.FogExp2('#1f0624', 0.016);
+      this.hemiLight.color.set('#e879f9');
+      this.hemiLight.groundColor.set('#4c0519');
+      this.hemiLight.intensity = 0.72;
+      this.dirLight.color.set('#fda4af');
+      this.dirLight.intensity = 0.95;
+    } else {
+      this.scene.background = new THREE.Color('#1d4ed8');
+      this.scene.fog = new THREE.FogExp2('#38bdf8', 0.0065);
+      this.hemiLight.color.set('#fef9c3');
+      this.hemiLight.groundColor.set('#9a3412');
+      this.hemiLight.intensity = 1.25;
+      this.dirLight.color.set('#fffbeb');
+      this.dirLight.intensity = 2.05;
+    }
+  }
+
   private applyDojoAtmosphere(goldenVictory = false): void {
     const skyHex = goldenVictory ? '#451a03' : '#2e1d3b';
     const fogHex = goldenVictory ? '#78350f' : '#3b2449';
@@ -503,7 +547,28 @@ export class GameEngine {
     this.clearCityEnemies();
     this.clearTempleEnemies();
     this.clearAdminEntities();
+    this.clearTournamentEntities();
     this.particles.clearTelegraphs();
+  }
+
+  private clearTournamentEntities(): void {
+    for (const e of this.tournamentEnemies) {
+      this.scene.remove(e.rig.root);
+    }
+    this.tournamentEnemies = [];
+    if (this.spectatorFighterA) {
+      this.scene.remove(this.spectatorFighterA.rig.root);
+      this.spectatorFighterA = null;
+    }
+    if (this.spectatorFighterB) {
+      this.scene.remove(this.spectatorFighterB.rig.root);
+      this.spectatorFighterB = null;
+    }
+    for (const a of this.allOutAllies) {
+      this.scene.remove(a.rig.root);
+    }
+    this.allOutAllies = [];
+    this.tournamentWorld.spiritBombGroup.visible = false;
   }
 
   private clearAdminEntities(): void {
@@ -741,6 +806,7 @@ export class GameEngine {
     this.cityWorld.group.visible = false;
     this.templeWorld.group.visible = false;
     this.adminWorld.group.visible = false;
+    this.tournamentWorld.group.visible = false;
     this.applyDojoAtmosphere(false);
     this.audio.setTrack('lobby');
 
@@ -777,6 +843,7 @@ export class GameEngine {
     this.cityWorld.group.visible = false;
     this.templeWorld.group.visible = false;
     this.adminWorld.group.visible = false;
+    this.tournamentWorld.group.visible = false;
     this.ridingRiyu = false;
     this.lloydUltimateActive = false;
     this.applyDojoAtmosphere(false);
@@ -805,6 +872,7 @@ export class GameEngine {
     this.cityWorld.group.visible = true;
     this.templeWorld.group.visible = false;
     this.adminWorld.group.visible = false;
+    this.tournamentWorld.group.visible = false;
     this.applyCityAtmosphere();
     this.audio.setTrack('lobby');
 
@@ -910,6 +978,7 @@ export class GameEngine {
     this.cityWorld.group.visible = false;
     this.templeWorld.group.visible = true;
     this.adminWorld.group.visible = false;
+    this.tournamentWorld.group.visible = false;
     this.templeWorld.resetBridges();
     this.templeWorld.riyuCageMesh.visible = !this.riyuRescued;
     this.templeWorld.cagedRiyu.root.visible = !this.riyuRescued;
@@ -1034,6 +1103,7 @@ export class GameEngine {
     this.cityWorld.group.visible = false;
     this.templeWorld.group.visible = false;
     this.adminWorld.group.visible = true;
+    this.tournamentWorld.group.visible = false;
     this.adminWorld.setCaptivesVisible(false, false);
     this.applyAdminAtmosphere();
     this.audio.setTrack('boss');
@@ -1262,6 +1332,290 @@ export class GameEngine {
     this.pushHudState();
   }
 
+  public enterTournament(): void {
+    this.audio.unlock();
+    this.clearCombatObjects();
+    this.clearEndingStage();
+    this.particles.clearAll();
+
+    this.mode = 'tournament';
+    this.dojoWorld.group.visible = false;
+    this.arenaWorld.group.visible = false;
+    this.cityWorld.group.visible = false;
+    this.templeWorld.group.visible = false;
+    this.adminWorld.group.visible = false;
+    this.tournamentWorld.group.visible = true;
+
+    this.tournamentRoundIdx = 0;
+    this.spectatorCinematicCam = false;
+    this.spiritBombCharge = 0;
+    this.playerMaxHp = this.computeMaxHp();
+    this.playerHp = this.playerMaxHp;
+    this.elementalEnergy = 100;
+    this.dragonCharge = 100;
+    this.lloydTransformEnergy = 100;
+    this.specialFormEnergy = 100;
+
+    this.rebuildPlayerRig();
+    this.startTournamentRound(0);
+    this.pushHudState();
+  }
+
+  public toggleSpectatorCamera(): void {
+    this.spectatorCinematicCam = !this.spectatorCinematicCam;
+    this.pushHudState();
+  }
+
+  public skipSpectatorMatch(): void {
+    if (this.mode !== 'tournament' || this.tournamentPhase !== 'spectator_match') return;
+    this.audio.playUpgrade();
+    this.addCallout('Sıradaki Tura Geçildi!', '#facc15');
+    this.advanceTournamentRound();
+  }
+
+  public triggerSpiritBombFinale(): void {
+    this.audio.unlock();
+    if (this.mode !== 'tournament' || this.tournamentPhase !== 'all_out_assault') return;
+    const zilver = this.tournamentEnemies[0];
+    const ready = this.spiritBombCharge >= 100 || (zilver && zilver.hp <= zilver.maxHp * 0.35);
+    if (!ready) {
+      this.addCallout(`Birleşik Enerji %${Math.floor(this.spiritBombCharge)} — Saldırarak Doldur!`, '#facc15');
+      return;
+    }
+
+    this.tournamentPhase = 'spirit_bomb_finale';
+    this.tournamentTimer = 0;
+    this.tournamentWorld.spiritBombGroup.visible = true;
+    this.tournamentWorld.spiritBombGroup.position.set(0, 13, 6);
+    this.tournamentWorld.spiritBombGroup.scale.setScalar(0.2);
+    this.rubyAnnouncement = 'TÜM ELEMENT USTALARI GÜÇLERİNİ BİRLEŞTİRİYOR — DEVASA BİRLEŞİK ENERJİ TOPU!';
+    this.audio.playDragonRoar();
+    this.audio.playWuChime();
+    this.addCallout('BİRLEŞİK ELEMENT ENERJİ TOPU!', '#fef08a', true);
+    this.pushHudState();
+  }
+
+  private startTournamentRound(idx: number): void {
+    this.clearTournamentEntities();
+    this.particles.clearTelegraphs();
+    this.tournamentRoundIdx = idx;
+    this.tournamentTimer = 0;
+    this.playerHp = this.playerMaxHp;
+    this.elementalEnergy = 100;
+    this.spinjitzuTimer = 0;
+
+    if (idx >= TOURNAMENT_ROUNDS.length) {
+      this.startUltimateZilverInvasion();
+      return;
+    }
+
+    const round = TOURNAMENT_ROUNDS[idx];
+    this.tournamentPhase = round.type;
+    this.rubyAnnouncement = round.rubyLine;
+
+    if (round.type === 'player_match' && round.opponent) {
+      this.applyTournamentAtmosphere(false);
+      this.audio.setTrack('boss');
+      this.playerPos.set(0, 0, 12);
+      this.playerYaw = Math.PI;
+      if (this.playerRig) {
+        this.playerRig.root.visible = true;
+        this.playerRig.root.position.copy(this.playerPos);
+      }
+
+      const opp = round.opponent;
+      const rig = createElementalMasterRig(opp.primaryColor, opp.secondaryColor, opp.accentColor, 1.24);
+      const pos = new THREE.Vector3(0, 0, -11);
+      rig.root.position.copy(pos);
+      this.scene.add(rig.root);
+
+      this.tournamentEnemies.push({
+        name: `${opp.name} (${opp.element})`,
+        rig,
+        pos,
+        vel: new THREE.Vector3(),
+        yaw: 0,
+        hp: opp.hp,
+        maxHp: opp.hp,
+        alive: true,
+        attackTimer: 1.8,
+        actionState: 'chase',
+        actionTimer: 0,
+        dashDir: new THREE.Vector3(),
+        hitFlash: 0,
+        variantIndex: idx,
+        spinTicks: 0,
+        attackAnimTimer: 0,
+      });
+      this.addCallout(round.title, '#facc15', true);
+    } else if (round.type === 'spectator_match' && round.fighterA && round.fighterB) {
+      this.applyTournamentAtmosphere(false);
+      this.audio.setTrack('lobby');
+      // Place Player up in the Spectator Stands!
+      this.playerPos.copy(this.tournamentWorld.spectatorStandPos);
+      this.playerYaw = Math.PI;
+      if (this.playerRig) {
+        this.playerRig.root.visible = true;
+        this.playerRig.root.position.copy(this.playerPos);
+        this.playerRig.root.rotation.y = Math.PI;
+      }
+
+      const fA = round.fighterA;
+      const fB = round.fighterB;
+      const rigA = createElementalMasterRig(fA.primaryColor, fA.secondaryColor, fA.accentColor, 1.22);
+      const rigB = createElementalMasterRig(fB.primaryColor, fB.secondaryColor, fB.accentColor, 1.22);
+      rigA.root.position.set(-9, 0, 0);
+      rigB.root.position.set(9, 0, 0);
+      this.scene.add(rigA.root, rigB.root);
+
+      this.spectatorFighterA = {
+        name: fA.name,
+        rig: rigA,
+        pos: new THREE.Vector3(-9, 0, 0),
+        vel: new THREE.Vector3(),
+        yaw: Math.PI / 2,
+        hp: fA.hp,
+        maxHp: fA.hp,
+        alive: true,
+        attackTimer: 1.0,
+        actionState: 'chase',
+        actionTimer: 0,
+        dashDir: new THREE.Vector3(),
+        hitFlash: 0,
+        variantIndex: 0,
+        spinTicks: 0,
+        attackAnimTimer: 0,
+      };
+      this.spectatorFighterB = {
+        name: fB.name,
+        rig: rigB,
+        pos: new THREE.Vector3(9, 0, 0),
+        vel: new THREE.Vector3(),
+        yaw: -Math.PI / 2,
+        hp: fB.hp,
+        maxHp: fB.hp,
+        alive: true,
+        attackTimer: 1.3,
+        actionState: 'chase',
+        actionTimer: 0,
+        dashDir: new THREE.Vector3(),
+        hitFlash: 0,
+        variantIndex: 1,
+        spinTicks: 0,
+        attackAnimTimer: 0,
+      };
+      this.addCallout(`MAÇI İZLE: ${fA.name} vs ${fB.name}`, '#38bdf8', true);
+    } else if (round.type === 'night_chaos') {
+      // NIGHTTIME CHAOS MODE!
+      this.applyTournamentAtmosphere(true);
+      this.audio.setTrack('boss');
+      this.audio.playBossIntro();
+      this.playerPos.set(0, 0, 10);
+      this.playerYaw = Math.PI;
+      if (this.playerRig) {
+        this.playerRig.root.visible = true;
+        this.playerRig.root.position.copy(this.playerPos);
+      }
+
+      const count = round.nightEnemyCount ?? 4;
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2;
+        const pos = new THREE.Vector3(Math.cos(ang) * 14, 0, Math.sin(ang) * 14 - 4);
+        const rig = createElementalMasterRig('#180514', '#9333ea', '#e11d48', 1.15);
+        rig.root.position.copy(pos);
+        this.scene.add(rig.root);
+        this.tournamentEnemies.push({
+          name: `Gece Gölge Suikastçısı ${i + 1}`,
+          rig,
+          pos,
+          vel: new THREE.Vector3(),
+          yaw: 0,
+          hp: 250,
+          maxHp: 250,
+          alive: true,
+          attackTimer: 1.4 + i * 0.4,
+          actionState: 'chase',
+          actionTimer: 0,
+          dashDir: new THREE.Vector3(),
+          hitFlash: 0,
+          variantIndex: i,
+          spinTicks: 0,
+          attackAnimTimer: 0,
+        });
+      }
+      this.addCallout('GECE KAOSU BAŞLADI! Şafağa Kadar Hayatta Kal!', '#f43f5e', true);
+    }
+    this.pushHudState();
+  }
+
+  private advanceTournamentRound(): void {
+    this.startTournamentRound(this.tournamentRoundIdx + 1);
+  }
+
+  private startUltimateZilverInvasion(): void {
+    this.clearTournamentEntities();
+    this.applyTournamentAtmosphere(true);
+    this.tournamentPhase = 'zilver_invasion';
+    this.tournamentTimer = 0;
+    this.spiritBombCharge = 0;
+    this.rubyAnnouncement = 'NİHAİ YIKIM FORMU ZİLVER STADYUMU BASTI! TÜM ELEMENT USTALARI ARENAYA!';
+    this.audio.setTrack('boss');
+    this.audio.playBossIntro();
+    this.audio.playDragonRoar();
+
+    const zRig = createUltimateZilverRig();
+    const zPos = new THREE.Vector3(0, 0, -10);
+    zRig.root.position.copy(zPos);
+    this.scene.add(zRig.root);
+
+    this.tournamentEnemies.push({
+      name: 'Nihai Zilver (Nihai Yıkım Formu)',
+      rig: zRig,
+      pos: zPos,
+      vel: new THREE.Vector3(),
+      yaw: 0,
+      hp: 3000,
+      maxHp: 3000,
+      alive: true,
+      attackTimer: 1.8,
+      actionState: 'chase',
+      actionTimer: 0,
+      dashDir: new THREE.Vector3(),
+      hitFlash: 0,
+      variantIndex: 99,
+      spinTicks: 0,
+      attackAnimTimer: 0,
+    });
+
+    // ALL Ninjas & Elemental Masters enter the arena together to assault Ultimate Zilver simultaneously!
+    const allies = CHARACTERS.filter((c) => c.id !== this.selectedCharacterId);
+    allies.forEach((ch, idx) => {
+      const ang = ((idx / allies.length) * Math.PI * 1.45) - Math.PI * 0.725;
+      const r = 15.5 + (idx % 2) * 3.0;
+      const pos = new THREE.Vector3(Math.sin(ang) * r, 0, Math.cos(ang) * r + 3.5);
+      const rig = createNinjaRig(ch);
+      rig.root.position.copy(pos);
+      rig.root.rotation.y = Math.atan2(-pos.x, -10 - pos.z);
+      this.scene.add(rig.root);
+      this.allOutAllies.push({
+        rig,
+        pos,
+        color: ch.colors.aura,
+        shootTimer: 0.5 + (idx % 5) * 0.35,
+      });
+    });
+
+    this.playerPos.set(0, 0, 14);
+    this.playerYaw = Math.PI;
+    if (this.playerRig) {
+      this.playerRig.root.visible = true;
+      this.playerRig.root.position.copy(this.playerPos);
+    }
+
+    this.particles.spawnShockwave(zPos, '#e11d48', 1.5, 22, 1.0);
+    this.pushHudState();
+  }
+
   public startBossRush(stageIndex = 0): void {
     this.audio.unlock();
     this.clearCombatObjects();
@@ -1278,6 +1632,7 @@ export class GameEngine {
     this.cityWorld.group.visible = false;
     this.templeWorld.group.visible = false;
     this.adminWorld.group.visible = false;
+    this.tournamentWorld.group.visible = false;
     this.ridingRiyu = false;
     this.applyBossAtmosphere(this.currentBossIndex);
     this.audio.setTrack('boss');
@@ -1412,6 +1767,13 @@ export class GameEngine {
         this.adminPhase === 'ras_boss'
       );
     }
+    if (this.mode === 'tournament') {
+      return (
+        this.tournamentPhase === 'player_match' ||
+        this.tournamentPhase === 'night_chaos' ||
+        this.tournamentPhase === 'all_out_assault'
+      );
+    }
     return this.mode === 'dojo' || this.mode === 'boss' || this.mode === 'city' || this.mode === 'temple';
   }
 
@@ -1496,6 +1858,7 @@ export class GameEngine {
       else if (this.mode === 'city') this.hitCityEnemiesInArea(this.playerPos, 7.5, burstDmg, true);
       else if (this.mode === 'temple') this.hitTempleEnemiesInArea(this.playerPos, 7.5, burstDmg, true);
       else if (this.mode === 'admin') this.hitAdminEnemiesInArea(this.playerPos, 7.5, burstDmg, true);
+      else if (this.mode === 'tournament') this.hitTournamentEnemiesInArea(this.playerPos, 7.5, burstDmg, true);
       else if (this.mode === 'dojo') this.hitDojoTargetsInArea(this.playerPos, 7.5, burstDmg, true);
       return;
     }
@@ -1536,6 +1899,8 @@ export class GameEngine {
       this.hitTempleEnemiesInArea(hitCenter, reach, dmg, this.meleeStep === 2);
     } else if (this.mode === 'admin') {
       this.hitAdminEnemiesInArea(hitCenter, reach, dmg, this.meleeStep === 2 || this.lloydUltimateActive);
+    } else if (this.mode === 'tournament') {
+      this.hitTournamentEnemiesInArea(hitCenter, reach, dmg, this.meleeStep === 2);
     }
     // Lloyd's Cosmic-Golden Ultimate Slash Wave!
     if (this.lloydUltimateActive) {
@@ -1827,6 +2192,15 @@ export class GameEngine {
           bestPos = this.adminBoss.pos;
         }
       }
+    } else if (this.mode === 'tournament') {
+      for (const e of this.tournamentEnemies) {
+        if (!e.alive) continue;
+        const d = e.pos.distanceTo(this.playerPos);
+        if (d < bestDist) {
+          bestDist = d;
+          bestPos = e.pos;
+        }
+      }
     } else if (this.mode === 'dojo') {
       for (const dm of this.dojoWorld.dummies) {
         const d = dm.pos.distanceTo(this.playerPos);
@@ -2012,7 +2386,14 @@ export class GameEngine {
   }
 
   private damagePlayer(amount: number, drainEnergy = false): void {
-    if (this.mode !== 'boss' && this.mode !== 'city' && this.mode !== 'temple' && this.mode !== 'admin') return;
+    if (
+      this.mode !== 'boss' &&
+      this.mode !== 'city' &&
+      this.mode !== 'temple' &&
+      this.mode !== 'admin' &&
+      this.mode !== 'tournament'
+    )
+      return;
 
     // USTA WU SPIRIT FORM: 100% immune to all enemy damage!
     if (this.spiritFormActive) {
@@ -2079,6 +2460,13 @@ export class GameEngine {
         this.playerPos.set(0, 0, 18);
         this.invulnTimer = 1.6;
         this.addCallout('Yönetim Merkezi Girişinde Toparlandın!', '#facc15', true);
+        this.pushHudState();
+      } else if (this.mode === 'tournament') {
+        // Recover cleanly in Tournament Arena so player can keep fighting!
+        this.playerHp = this.playerMaxHp;
+        this.playerPos.set(0, 0, 14);
+        this.invulnTimer = 1.6;
+        this.addCallout('Turnuva Arenasında Yeniden Toparlandın!', '#38bdf8', true);
         this.pushHudState();
       } else {
         this.mode = 'defeat';
@@ -3229,7 +3617,14 @@ export class GameEngine {
         this.mode = 'boss';
         this.pushHudState();
       }
-    } else if (this.mode === 'dojo' || this.mode === 'boss' || this.mode === 'city' || this.mode === 'temple' || this.mode === 'admin') {
+    } else if (
+      this.mode === 'dojo' ||
+      this.mode === 'boss' ||
+      this.mode === 'city' ||
+      this.mode === 'temple' ||
+      this.mode === 'admin' ||
+      this.mode === 'tournament'
+    ) {
       this.stats.elapsedSeconds += dt;
       if (this.mode === 'dojo') {
         this.dojoWorld.update(dt, time, true);
@@ -3243,6 +3638,8 @@ export class GameEngine {
         this.updateTempleMode(dt, time);
       } else if (this.mode === 'admin') {
         this.updateAdminMode(dt, time);
+      } else if (this.mode === 'tournament') {
+        this.updateTournamentMode(dt, time);
       }
 
       if (this.isPlayableMode()) {
@@ -3254,13 +3651,18 @@ export class GameEngine {
         this.updateGameplayCamera(dt);
       }
     } else {
-      // boss_victory / defeat / temple_victory / admin_victory
+      // boss_victory / defeat / temple_victory / admin_victory / tournament_victory
       if (this.mode === 'temple_victory') {
         this.templeWorld.update(dt, time, this.playerPos);
         this.updateRiyuCompanion(dt, time);
       } else if (this.mode === 'admin_victory') {
         this.adminWorld.update(dt, time);
         this.updateRiyuCompanion(dt, time);
+      } else if (this.mode === 'tournament_victory') {
+        this.tournamentWorld.update(dt, time);
+        if (Math.random() < 0.65) {
+          this.particles.spawnGoldenShower(new THREE.Vector3(0, 0, 0), 18, 4);
+        }
       } else {
         this.arenaWorld.update(dt, time);
       }
@@ -3581,6 +3983,8 @@ export class GameEngine {
           this.hitTempleEnemiesInArea(this.playerPos, 3.8, spinDmg, false);
         } else if (this.mode === 'admin') {
           this.hitAdminEnemiesInArea(this.playerPos, 3.8, spinDmg, false);
+        } else if (this.mode === 'tournament') {
+          this.hitTournamentEnemiesInArea(this.playerPos, 3.8, spinDmg, false);
         }
       }
     } else if (this.playerRig) {
@@ -3756,6 +4160,18 @@ export class GameEngine {
               remove = true;
             }
           }
+        } else if (this.mode === 'tournament') {
+          for (const e of this.tournamentEnemies) {
+            if (!e.alive) continue;
+            const hitRad = this.tournamentPhase === 'all_out_assault' ? 2.5 : 1.3;
+            const d = Math.hypot(e.pos.x - p.pos.x, e.pos.z - p.pos.z);
+            if (d < p.radius + hitRad) {
+              this.damageTournamentUnit(e, p.damage, p.deflected);
+              this.particles.burst(p.pos, p.color, p.secondaryColor, 16, 8, 1.0, 3);
+              remove = true;
+              break;
+            }
+          }
         } else if (this.mode === 'dojo') {
           for (const t of this.dojoWorld.targets) {
             if (!t.active) continue;
@@ -3876,6 +4292,15 @@ export class GameEngine {
           best = this.adminBoss.pos;
         }
       }
+    } else if (this.mode === 'tournament') {
+      for (const e of this.tournamentEnemies) {
+        if (!e.alive) continue;
+        const d = e.pos.distanceTo(fromPos);
+        if (d < bestDist) {
+          bestDist = d;
+          best = e.pos;
+        }
+      }
     } else if (this.mode === 'dojo') {
       for (const t of this.dojoWorld.targets) {
         if (!t.active) continue;
@@ -3914,6 +4339,313 @@ export class GameEngine {
           });
         }
       }
+    }
+  }
+
+  private hitTournamentEnemiesInArea(center: THREE.Vector3, radius: number, damage: number, heavy: boolean): void {
+    for (const e of this.tournamentEnemies) {
+      if (!e.alive) continue;
+      const hitRad = this.tournamentPhase === 'all_out_assault' ? 2.5 : 1.3;
+      if (Math.hypot(e.pos.x - center.x, e.pos.z - center.z) <= radius + hitRad) {
+        this.damageTournamentUnit(e, damage, heavy);
+      }
+    }
+  }
+
+  private damageTournamentUnit(unit: BossEntity, amount: number, heavy: boolean): void {
+    if (!unit.alive) return;
+    // During All-Out Assault, keep Ultimate Zilver at 1 HP until the Combined Elemental Spirit Bomb finishes him!
+    if (this.tournamentPhase === 'all_out_assault') {
+      unit.hp = Math.max(1, unit.hp - amount);
+      this.spiritBombCharge = Math.min(100, this.spiritBombCharge + (heavy ? 8 : 4.5));
+    } else {
+      unit.hp = Math.max(0, unit.hp - amount);
+    }
+    unit.hitFlash = 0.16;
+
+    this.comboCount += 1;
+    this.comboResetTimer = 3.2;
+    if (this.comboCount > this.stats.maxCombo) this.stats.maxCombo = this.comboCount;
+    this.dragonCharge = Math.min(100, this.dragonCharge + (heavy ? 12 : 6));
+    this.elementalEnergy = Math.min(100, this.elementalEnergy + 6);
+
+    const colors = this.getActiveColors();
+    this.particles.burst(
+      new THREE.Vector3(unit.pos.x, 1.8, unit.pos.z),
+      colors.aura,
+      '#ffffff',
+      heavy ? 22 : 10,
+      8,
+      1.0,
+      3.5
+    );
+    this.audio.playHit(heavy);
+
+    if (unit.hp <= 0) {
+      unit.alive = false;
+      this.scene.remove(unit.rig.root);
+      this.particles.burst(new THREE.Vector3(unit.pos.x, 1.8, unit.pos.z), '#facc15', '#38bdf8', 40, 11, 1.3, 5.5);
+      this.particles.spawnShockwave(unit.pos, '#facc15', 0.9, 9.5, 0.6);
+      this.upgrades.chiPoints += 35;
+
+      const anyLeft = this.tournamentEnemies.some((e) => e.alive);
+      if (!anyLeft) {
+        this.audio.playUpgrade();
+        this.addCallout('TUR KAZANILDI! Sıradaki Aşama!', '#4ade80', true);
+        this.advanceTournamentRound();
+      }
+      this.pushHudState();
+    }
+  }
+
+  private updateTournamentMode(dt: number, time: number): void {
+    this.tournamentWorld.update(dt, time);
+    this.tournamentTimer += dt;
+
+    // 1) SPECTATOR MODE: LIVE AI-VS-AI ELEMENTAL BATTLE!
+    if (this.tournamentPhase === 'spectator_match') {
+      const fA = this.spectatorFighterA;
+      const fB = this.spectatorFighterB;
+      if (fA && fB && fA.alive && fB.alive) {
+        const diff = fB.pos.clone().sub(fA.pos);
+        const dist = diff.length();
+        const dirA = dist > 0.01 ? diff.clone().divideScalar(dist) : new THREE.Vector3(1, 0, 0);
+        const dirB = dirA.clone().negate();
+
+        fA.yaw = Math.atan2(dirA.x, dirA.z);
+        fB.yaw = Math.atan2(dirB.x, dirB.z);
+
+        // Dynamic circling & clashing AI movement
+        const orbitDir = new THREE.Vector3(-dirA.z, 0, dirA.x);
+        if (dist > 4.2) {
+          fA.pos.addScaledVector(dirA, 5.8 * dt).addScaledVector(orbitDir, Math.sin(time * 2) * 2.5 * dt);
+          fB.pos.addScaledVector(dirB, 5.8 * dt).addScaledVector(orbitDir, -Math.sin(time * 2) * 2.5 * dt);
+        } else {
+          fA.pos.addScaledVector(orbitDir, 4.2 * dt);
+          fB.pos.addScaledVector(orbitDir, -4.2 * dt);
+        }
+        this.clampToArena(fA.pos, 20);
+        this.clampToArena(fB.pos, 20);
+
+        fA.rig.root.position.copy(fA.pos);
+        fA.rig.root.rotation.y = fA.yaw;
+        fB.rig.root.position.copy(fB.pos);
+        fB.rig.root.rotation.y = fB.yaw;
+
+        fA.attackTimer -= dt;
+        fB.attackTimer -= dt;
+        if (fA.attackTimer <= 0) {
+          fA.attackTimer = 1.15;
+          fB.hp = Math.max(0, fB.hp - 52);
+          this.particles.burst(new THREE.Vector3(fB.pos.x, 1.5, fB.pos.z), '#38bdf8', '#facc15', 16, 8, 1.0, 3);
+          this.particles.spawnShockwave(fB.pos, '#38bdf8', 0.6, 4.5, 0.35);
+          this.audio.playSlash(1);
+        }
+        if (fB.attackTimer <= 0 && fB.hp > 0) {
+          fB.attackTimer = 1.45;
+          fA.hp = Math.max(0, fA.hp - 36);
+          this.particles.burst(new THREE.Vector3(fA.pos.x, 1.5, fA.pos.z), '#a855f7', '#4ade80', 14, 7, 0.9, 3);
+        }
+
+        if (fB.hp <= 0 || fA.hp <= 0) {
+          const winner = fA.hp > 0 ? fA.name : fB.name;
+          fA.alive = false;
+          fB.alive = false;
+          this.audio.playUpgrade();
+          this.addCallout(`MAÇ BİTTİ — KAZANAN: ${winner}!`, '#4ade80', true);
+          this.advanceTournamentRound();
+          return;
+        }
+      }
+
+      // Spectator Camera: Balcony Overlook OR Cinematic Orbit!
+      if (this.spectatorCinematicCam) {
+        const ang = time * 0.55;
+        this.camera.position.lerp(new THREE.Vector3(Math.sin(ang) * 18, 9.5, Math.cos(ang) * 18), Math.min(1, dt * 4));
+      } else {
+        this.camera.position.lerp(new THREE.Vector3(0, 11.5, 31.5), Math.min(1, dt * 4));
+      }
+      this.cameraTarget.lerp(new THREE.Vector3(0, 1.6, 0), Math.min(1, dt * 5));
+      this.camera.lookAt(this.cameraTarget);
+      return;
+    }
+
+    // 2) ULTIMATE ZILVER INVASION CUTSCENE!
+    if (this.tournamentPhase === 'zilver_invasion') {
+      const t = Math.min(1, this.tournamentTimer / 3.2);
+      this.camera.position.lerp(new THREE.Vector3(Math.sin(t * 1.4) * 13, 6.8, 12), Math.min(1, dt * 3.5));
+      this.cameraTarget.lerp(new THREE.Vector3(0, 3.2, -10), Math.min(1, dt * 4));
+      this.camera.lookAt(this.cameraTarget);
+      if (Math.random() < 0.7) {
+        this.particles.spawn({
+          pos: new THREE.Vector3((Math.random() - 0.5) * 8, 2 + Math.random() * 5, -10 + (Math.random() - 0.5) * 6),
+          vel: new THREE.Vector3(0, 4, 0),
+          color: Math.random() > 0.5 ? '#e11d48' : '#c026d3',
+          size: 1.3,
+          life: 0.6,
+          gravity: 0,
+        });
+      }
+      if (this.tournamentTimer >= 3.2) {
+        this.tournamentPhase = 'all_out_assault';
+        this.addCallout('TÜM NİNJALAR VE ELEMENT USTALARI SALDIRIYOR!', '#facc15', true);
+        this.pushHudState();
+      }
+      return;
+    }
+
+    // 3) CLIMAX: COMBINED ELEMENTAL SPIRIT BOMB ("BİRLEŞİK ELEMENT ENERJİ TOPU")!
+    if (this.tournamentPhase === 'spirit_bomb_finale') {
+      const zilver = this.tournamentEnemies[0];
+      const bomb = this.tournamentWorld.spiritBombGroup;
+      const t = this.tournamentTimer;
+
+      // Raise every ally's arms skyward & channel colorful elemental streams into the Spirit Bomb!
+      for (const a of this.allOutAllies) {
+        a.rig.leftArm.rotation.x = -2.8;
+        a.rig.rightArm.rotation.x = -2.8;
+        if (t < 3.0 && Math.random() < 0.45) {
+          const toBomb = bomb.position.clone().sub(a.pos).normalize().multiplyScalar(14);
+          this.particles.spawn({
+            pos: a.pos.clone().add(new THREE.Vector3(0, 2.2, 0)),
+            vel: toBomb,
+            color: a.color,
+            size: 1.0,
+            life: 0.7,
+            gravity: 0,
+          });
+        }
+      }
+
+      if (t < 3.0) {
+        // Channeling & Growing Colossal Multi-Colored Energy Sphere in the sky!
+        const grow = 0.25 + (t / 3.0) * 1.95;
+        bomb.scale.setScalar(grow);
+        bomb.position.set(0, 12.5, 4);
+        this.camera.position.lerp(new THREE.Vector3(Math.sin(t * 0.8) * 16, 10, 22), Math.min(1, dt * 3));
+        this.cameraTarget.lerp(new THREE.Vector3(0, 10, 0), Math.min(1, dt * 4));
+        this.camera.lookAt(this.cameraTarget);
+      } else if (t < 4.9) {
+        // DRAMATIC SLOW-MOTION LAUNCH STRAIGHT INTO ULTIMATE ZILVER!
+        const launchT = (t - 3.0) / 1.9;
+        const targetPos = zilver ? zilver.pos.clone().add(new THREE.Vector3(0, 2.8, 0)) : new THREE.Vector3(0, 2.8, -10);
+        bomb.position.lerpVectors(new THREE.Vector3(0, 12.5, 4), targetPos, launchT);
+        this.camera.position.lerp(new THREE.Vector3(14, 7.5, 4), Math.min(1, dt * 4));
+        this.cameraTarget.lerp(bomb.position, Math.min(1, dt * 6));
+        this.camera.lookAt(this.cameraTarget);
+      } else {
+        // SHATTER ULTIMATE ZILVER'S DARK ARMOR & WIN THE ULTIMATE VICTORY!
+        bomb.visible = false;
+        if (zilver && zilver.alive) {
+          zilver.alive = false;
+          this.scene.remove(zilver.rig.root);
+          const boomPos = zilver.pos.clone();
+          this.particles.spawnShockwave(boomPos, '#facc15', 1.5, 28, 1.1);
+          this.particles.spawnShockwave(boomPos, '#38bdf8', 1.2, 22, 0.9);
+          this.particles.spawnShockwave(boomPos, '#10b981', 1.0, 18, 0.8);
+          this.particles.burst(new THREE.Vector3(boomPos.x, 3, boomPos.z), '#facc15', '#38bdf8', 80, 18, 1.8, 9, 1.4);
+          this.cameraShake = 0.9;
+          this.audio.playDragonRoar();
+          this.audio.playWuChime();
+          this.audio.setTrack('victory');
+        }
+        if (t >= 5.8) {
+          this.mode = 'tournament_victory';
+          this.pushHudState();
+        }
+      }
+      return;
+    }
+
+    // 4) ACTIVE COMBAT: PLAYER MATCH / NIGHT CHAOS / ALL-OUT ASSAULT VS ULTIMATE ZILVER!
+    if (this.tournamentPhase === 'all_out_assault') {
+      const zilver = this.tournamentEnemies[0];
+      if (zilver && zilver.alive) {
+        // Passive charge boost as all 16 heroes assault Ultimate Zilver together!
+        this.spiritBombCharge = Math.min(100, this.spiritBombCharge + 4.8 * dt);
+        for (const a of this.allOutAllies) {
+          a.shootTimer -= dt;
+          if (a.shootTimer <= 0) {
+            a.shootTimer = 1.2 + Math.random() * 1.1;
+            const dir = zilver.pos.clone().sub(a.pos).setY(0).normalize();
+            this.particles.burst(
+              new THREE.Vector3(zilver.pos.x + (Math.random() - 0.5) * 3, 2.5 + Math.random() * 2, zilver.pos.z),
+              a.color,
+              '#ffffff',
+              8,
+              6,
+              0.9,
+              2
+            );
+            zilver.hp = Math.max(1, zilver.hp - 12);
+            a.rig.rightArm.rotation.x = -1.4;
+          } else {
+            a.rig.rightArm.rotation.x = THREE.MathUtils.lerp(a.rig.rightArm.rotation.x, -0.25, dt * 6);
+          }
+        }
+      }
+    }
+
+    for (const enemy of this.tournamentEnemies) {
+      if (!enemy.alive) continue;
+      const toPlayer = new THREE.Vector3(this.playerPos.x - enemy.pos.x, 0, this.playerPos.z - enemy.pos.z);
+      const dist = toPlayer.length();
+      const dir = dist > 0.01 ? toPlayer.clone().divideScalar(dist) : new THREE.Vector3(0, 0, 1);
+
+      if (enemy.hitFlash > 0) {
+        enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
+        for (const m of enemy.rig.hitFlashMaterials) {
+          m.emissive.set(enemy.hitFlash > 0 ? '#ffffff' : '#9333ea');
+          m.emissiveIntensity = enemy.hitFlash > 0 ? 1.2 : 0.25;
+        }
+      }
+
+      enemy.yaw = Math.atan2(dir.x, dir.z);
+      const isUltZilver = this.tournamentPhase === 'all_out_assault';
+      if (dist > (isUltZilver ? 5.5 : 4.0)) {
+        enemy.pos.x += dir.x * (isUltZilver ? 6.2 : 6.4) * dt;
+        enemy.pos.z += dir.z * (isUltZilver ? 6.2 : 6.4) * dt;
+        this.clampToArena(enemy.pos, 22);
+      }
+
+      const walkPhase = time * 6.5 + enemy.variantIndex;
+      enemy.rig.leftLeg.rotation.x = Math.sin(walkPhase) * 0.5;
+      enemy.rig.rightLeg.rotation.x = -Math.sin(walkPhase) * 0.5;
+      enemy.rig.rightArm.rotation.x = Math.sin(walkPhase) * 0.4 - 0.35;
+
+      enemy.attackTimer -= dt;
+      if (enemy.attackTimer <= 0) {
+        enemy.attackTimer = isUltZilver ? 1.75 : 2.1;
+        if (isUltZilver && Math.random() < 0.45) {
+          this.setBossWarning('Nihai Zilver: Kozmik Yıkım Şok Dalgası — Zıpla!');
+          const center = enemy.pos.clone();
+          this.particles.addTelegraph(center, 14, '#e11d48', 0.9, () => {
+            if (this.mode !== 'tournament') return;
+            this.particles.spawnShockwave(center, '#e11d48', 1.2, 16.5, 0.6);
+            this.cameraShake = 0.5;
+            this.audio.playHit(true);
+            if (Math.hypot(this.playerPos.x - center.x, this.playerPos.z - center.z) < 14.5 && this.playerPos.y < 1.6) {
+              this.damagePlayer(32);
+            }
+          });
+        } else {
+          const spreads = isUltZilver ? [-0.36, -0.18, 0, 0.18, 0.36] : [-0.2, 0, 0.2];
+          const shotCol = isUltZilver ? '#e11d48' : this.tournamentPhase === 'night_chaos' ? '#c026d3' : '#38bdf8';
+          for (const sp of spreads) {
+            const d = dir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), sp);
+            this.spawnBossProjectile(
+              new THREE.Vector3(enemy.pos.x, isUltZilver ? 2.6 : 1.5, enemy.pos.z),
+              d,
+              16.5,
+              isUltZilver ? 28 : 18,
+              shotCol
+            );
+          }
+        }
+      }
+
+      enemy.rig.root.position.copy(enemy.pos);
+      enemy.rig.root.rotation.y = enemy.yaw;
     }
   }
 
@@ -4379,6 +5111,7 @@ export class GameEngine {
         this.mode === 'temple_victory' ||
         this.mode === 'admin' ||
         this.mode === 'admin_victory' ||
+        this.mode === 'tournament' ||
         this.mode === 'boss');
 
     this.riyuCompanionRig.root.visible = shouldShow;
@@ -4454,6 +5187,8 @@ export class GameEngine {
         this.hitTempleEnemiesInArea(this.playerPos, 5.4, tickDmg, true);
       } else if (this.mode === 'admin') {
         this.hitAdminEnemiesInArea(this.playerPos, 5.4, tickDmg, true);
+      } else if (this.mode === 'tournament') {
+        this.hitTournamentEnemiesInArea(this.playerPos, 5.4, tickDmg, true);
       } else if (this.mode === 'dojo') {
         this.hitDojoTargetsInArea(this.playerPos, 5.4, tickDmg, true);
       }
@@ -4587,6 +5322,57 @@ export class GameEngine {
       !this.lloydUltimateUsed &&
       !this.lloydUltimateActive;
 
+    const roundDef = TOURNAMENT_ROUNDS[Math.min(this.tournamentRoundIdx, TOURNAMENT_ROUNDS.length - 1)];
+    const zilverUnit = this.tournamentPhase === 'all_out_assault' || this.tournamentPhase === 'zilver_invasion' || this.tournamentPhase === 'spirit_bomb_finale'
+      ? this.tournamentEnemies[0]
+      : null;
+    const activeOpp = this.tournamentPhase === 'player_match' ? this.tournamentEnemies[0] : null;
+    const isNight =
+      this.tournamentPhase === 'night_chaos' ||
+      this.tournamentPhase === 'zilver_invasion' ||
+      this.tournamentPhase === 'all_out_assault' ||
+      this.tournamentPhase === 'spirit_bomb_finale';
+
+    const tournamentProgress: TournamentProgressHud = {
+      roundNumber: Math.min(this.tournamentRoundIdx + 1, TOURNAMENT_ROUNDS.length + 1),
+      totalRounds: TOURNAMENT_ROUNDS.length + 1,
+      phase: this.tournamentPhase,
+      isNight,
+      title: zilverUnit ? 'BÜYÜK FİNAL: NİHAİ ZİLVER İSTİLASI!' : roundDef.title,
+      subtitle: isNight ? 'Gece Kaosu — Karanlık Baskın' : 'Ruby’nin Elementler Turnuvası',
+      fighterAName: this.spectatorFighterA ? this.spectatorFighterA.name : CHARACTER_MAP[this.selectedCharacterId].name,
+      fighterAHp: this.spectatorFighterA ? Math.ceil(this.spectatorFighterA.hp) : Math.ceil(this.playerHp),
+      fighterAMaxHp: this.spectatorFighterA ? this.spectatorFighterA.maxHp : this.playerMaxHp,
+      fighterBName: this.spectatorFighterB
+        ? this.spectatorFighterB.name
+        : zilverUnit
+        ? zilverUnit.name
+        : activeOpp
+        ? activeOpp.name
+        : 'Gölge Suikastçıları',
+      fighterBHp: this.spectatorFighterB
+        ? Math.ceil(this.spectatorFighterB.hp)
+        : zilverUnit
+        ? Math.ceil(zilverUnit.hp)
+        : activeOpp
+        ? Math.ceil(activeOpp.hp)
+        : this.tournamentEnemies.reduce((s, e) => s + e.hp, 0),
+      fighterBMaxHp: this.spectatorFighterB
+        ? this.spectatorFighterB.maxHp
+        : zilverUnit
+        ? zilverUnit.maxHp
+        : activeOpp
+        ? activeOpp.maxHp
+        : Math.max(1, this.tournamentEnemies.reduce((s, e) => s + e.maxHp, 0)),
+      nightEnemiesRemaining: this.tournamentEnemies.filter((e) => e.alive).length,
+      cinematicSpectatorCam: this.spectatorCinematicCam,
+      spiritBombCharge: this.spiritBombCharge,
+      spiritBombReady:
+        this.tournamentPhase === 'all_out_assault' &&
+        (this.spiritBombCharge >= 100 || Boolean(zilverUnit && zilverUnit.hp <= zilverUnit.maxHp * 0.35)),
+      rubyAnnouncement: this.rubyAnnouncement,
+    };
+
     this.onHudUpdate({
       mode: this.mode,
       selectedCharacterId: this.selectedCharacterId,
@@ -4619,6 +5405,7 @@ export class GameEngine {
       cityEndingStep: this.cityEndingStep,
       templeProgress,
       adminProgress,
+      tournamentProgress,
       riyuRescued: this.riyuRescued,
       ridingRiyu: this.ridingRiyu,
       soraArinCaptured: this.soraArinCaptured,
@@ -4680,7 +5467,11 @@ export class GameEngine {
       } else if (e.code === 'KeyG') {
         this.toggleMountRiyu();
       } else if (e.code === 'KeyX') {
-        this.activateLloydUltimate();
+        if (this.mode === 'tournament') {
+          this.triggerSpiritBombFinale();
+        } else {
+          this.activateLloydUltimate();
+        }
       } else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
         if (this.cooldowns.dash <= 0) this.performDashBurst();
       }

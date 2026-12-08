@@ -63,6 +63,25 @@ const INITIAL_HUD: HudState = {
     cutsceneSpeaker: null,
     cutsceneText: null,
   },
+  tournamentProgress: {
+    roundNumber: 1,
+    totalRounds: 14,
+    phase: 'player_match',
+    isNight: false,
+    title: '1. Tur — Açılış Maçı',
+    subtitle: 'Ruby’nin Elementler Turnuvası',
+    fighterAName: 'Emir',
+    fighterAHp: 230,
+    fighterAMaxHp: 230,
+    fighterBName: 'Karlof',
+    fighterBHp: 540,
+    fighterBMaxHp: 540,
+    nightEnemiesRemaining: 0,
+    cinematicSpectatorCam: false,
+    spiritBombCharge: 0,
+    spiritBombReady: false,
+    rubyAnnouncement: null,
+  },
   riyuRescued: false,
   ridingRiyu: false,
   soraArinCaptured: false,
@@ -130,7 +149,9 @@ export const App: React.FC = () => {
         hud.mode === 'temple' ||
         hud.mode === 'temple_victory' ||
         hud.mode === 'admin' ||
-        hud.mode === 'admin_victory') && (
+        hud.mode === 'admin_victory' ||
+        hud.mode === 'tournament' ||
+        hud.mode === 'tournament_victory') && (
         <GameHUD
           hud={hud}
           showTouchControls={showTouchControls}
@@ -150,7 +171,12 @@ export const App: React.FC = () => {
           onEnterCity={() => engineRef.current?.enterNinjagoCity()}
           onEnterTemple={() => engineRef.current?.enterOniTemple()}
           onEnterAdmin={() => engineRef.current?.enterAdminHQ()}
+          onEnterTournament={() => engineRef.current?.enterTournament()}
           onActivateLloydUltimate={() => engineRef.current?.activateLloydUltimate()}
+          onToggleSpectatorCam={() => engineRef.current?.toggleSpectatorCamera()}
+          onSkipSpectator={() => engineRef.current?.skipSpectatorMatch()}
+          onTriggerSpiritBomb={() => engineRef.current?.triggerSpiritBombFinale()}
+          onPlayAgain={() => engineRef.current?.restartFullGame()}
           onJoystick={(x, y) => engineRef.current?.setJoystick(x, y)}
           onMelee={() => engineRef.current?.triggerMelee()}
           onElementBall={() => engineRef.current?.triggerElementBall()}
